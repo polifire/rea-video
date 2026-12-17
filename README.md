@@ -1,6 +1,6 @@
 # rea-video · Video to shot prompts
 
-Paste a supported video link or choose a local clip in the Windows app. Get a text file with image-to-video, text-to-video and negative prompts for each shot, plus reference frames and editable reports.
+Paste a public video page, a Douyin share message or a local path into the Windows app. Get a single text file with image-to-video, text-to-video and negative prompts for each shot. Local files also produce reference frames and editable reports.
 
 [中文窗口使用说明](使用说明.md) · [中文 README](i18n/README_zh.md) · [完整使用流程 (Chinese workflow)](docs/workflow.md) · [Worked example](examples/README.md) · [Local models](docs/local-models.md) · [Changelog](CHANGELOG.md)
 
@@ -16,10 +16,15 @@ python -m venv .venv
 ```
 
 1. Double-click `.venv\Scripts\rea-video-desktop.exe`. You can put a shortcut on your desktop.
-2. Paste one video URL or path, or click **选择文件** to choose a file. Press **Enter** or click **生成提示词**. You can submit while the startup checks run.
-3. The app opens `提示词.txt` when it finishes. Click **打开输出目录** to see the reference frames under `逐镜头` and the editable report under `分析报告`. Each run gets a new folder under `%USERPROFILE%\rea-video\输出` by default.
+2. In Douyin, choose **分享 → 复制链接** and paste the entire message, including the short link. You can also paste a video page URL or click **选择文件** for a local clip. Press **Enter** or click **生成提示词**. You can submit while the startup checks run.
+3. The app opens `提示词.txt` when it finishes. Click **打开输出目录** to open the result folder. Each run gets a new folder under `%USERPROFILE%\rea-video\输出` by default.
 
-Local files work offline. For links, yt-dlp fetches a temporary copy of a supported public video you have permission to use. Site restrictions and expired links can prevent downloads. Analysis stays on your computer. The app uses available local models and falls back to measurements and templates when Qwen3-VL is missing. [See the Windows guide in Chinese](使用说明.md) for modes and troubleshooting.
+| Input | Saved in the result folder |
+| --- | --- |
+| Douyin share message, public video page or direct video URL | Only `提示词.txt` |
+| Local file | `提示词.txt`, reference frames, per-shot prompts and an editable report |
+
+Local files work offline. For supported links, the app buffers the compressed video in memory (512 MiB limit) and lets FFmpeg seek through it over loopback. The app removes temporary analysis images and reports after processing. An abrupt shutdown may leave temporary files. Use videos you have permission to access. Site restrictions or expired links may prevent reading. The app uses available local models and falls back to measurements and templates when Qwen3-VL is missing. [See the Windows guide in Chinese](使用说明.md) for details.
 
 ## Try the CLI with a generated clip
 

@@ -19,7 +19,7 @@ BG, WHITE, INK, MUTED = "#f2f5fa", "#ffffff", "#142541", "#55677f"
 BLUE, GREEN, AMBER, LINE = "#2254d7", "#06795d", "#a55a07", "#dbe3ef"
 CHECKS = {
     "base": ("基础环境", "Python  /  FFmpeg  /  ffprobe"),
-    "links": ("链接读取", "yt-dlp"),
+    "links": ("网页解析", "抖音分享链接  /  yt-dlp"),
     "vision": ("画面理解", "Ollama  /  Qwen3-VL"),
     "ocr": ("文字识别", "PaddleOCR"),
     "sam": ("主体跟踪", "SAM 2"),
@@ -119,7 +119,7 @@ class Desktop:
         self.entry = tk.Entry(field, relief="flat", font=("Microsoft YaHei UI", 12),
                               textvariable=self.value, fg=INK, bg=WHITE, insertbackground=BLUE)
         self.entry.pack(fill="x", padx=11, pady=10)
-        self.hint = label(field, "粘贴视频链接、分享文字或本地文件路径", 11, "#75859c")
+        self.hint = label(field, "粘贴整段抖音分享文字、网页链接或本地视频路径", 11, "#75859c")
         self.hint.bind("<Button-1>", lambda e: self.entry.focus_set())
         self.value.trace_add("write", self.placeholder)
         self.placeholder()
@@ -127,7 +127,7 @@ class Desktop:
         self.entry.bind("<Button-3>", lambda e: self.paste())
         self.entry.bind("<FocusIn>", lambda e: field.configure(highlightbackground=BLUE))
         self.entry.bind("<FocusOut>", lambda e: field.configure(highlightbackground="#b6c6db"))
-        label(form, "自动切镜，逐镜生成图生视频、文生视频和负面提示词。", 10, MUTED).pack(anchor="w")
+        label(form, "网页链接只保存提示词.txt，本地视频额外保留参考帧和分析报告。", 10, MUTED).pack(anchor="w")
         self.run = button(form, "生成提示词", self.start, True)
         self.run.pack(fill="x", pady=(16, 12))
         style = ttk.Style(root)
@@ -146,7 +146,7 @@ class Desktop:
         self.clock.pack(side="right")
         self.links = tk.Frame(info, bg=WHITE)
         button(self.links, "打开提示词", lambda: open_item(self.result)).pack(side="left")
-        button(self.links, "查看分镜", lambda: open_item(self.result.parent / "逐镜头")).pack(side="left")
+        self.frames = button(self.links, "查看分镜", lambda: open_item(self.result.parent / "逐镜头"))
 
         env = card()
         row = tk.Frame(env, bg=WHITE)
@@ -165,7 +165,7 @@ class Desktop:
             badge = label(row, "", 10, MUTED)
             badge.pack(side="right", padx=8)
             self.badges[key] = badge
-        label(root, "分析在本机完成  ·  仅链接输入需要联网读取视频  ·  不上传素材",
+        label(root, "本机分析  ·  网页视频只在内存读取  ·  完成后清理临时分析图",
               9, MUTED).pack(pady=(0, 18))
         root.update_idletasks()
         width = max(root.winfo_reqwidth(), round(root.winfo_fpixels("1i") * 7))
@@ -285,6 +285,10 @@ class Desktop:
                 self.status.configure(text="基础环境缺失，请查看详情并重新检查。", fg=AMBER)
         else:
             self.result = Path(data["file"])
+            if data.get("text_only"):
+                self.frames.pack_forget()
+            else:
+                self.frames.pack(side="left")
             self.status.configure(text=f"已保存提示词.txt  ·  {data['count']} 个镜头  ·  {data['level']}", fg=GREEN)
             self.links.pack(side="right", padx=6)
             open_item(self.result)

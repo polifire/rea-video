@@ -1,7 +1,7 @@
 """Hidden desktop worker. The URL travels over stdin and is never a report filename."""
 from __future__ import annotations
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from datetime import datetime
 import io
 import json
@@ -85,6 +85,7 @@ def source(value: str) -> Path | str:
     if not value:
         raise ValueError("请粘贴视频链接，或选择本地视频。")
     # Share sheets often include a title, a short URL and instructions.
+    value = re.sub(r"\[([^\]]*)\]\((https?://[^\s)]+)\)", r" \2 ", value, flags=re.I)
     urls = re.findall(r"""https?://[^\s<>"'，。！？、；【】（）“”]+""", value, re.I)
     if len(urls) > 1:
         raise ValueError("一次只能处理一个视频，请保留一条链接。")
@@ -102,74 +103,66 @@ def source(value: str) -> Path | str:
     return path.resolve()
 
 
-def download(url: str, folder: Path) -> Path:
-    try:
-        from yt_dlp import YoutubeDL
-    except ImportError:
-        raise ValueError("缺少 yt-dlp 链接组件，请先选择本地视频。") from None
-
-    def reject_live(info, *, incomplete=False):
-        if info.get("is_live") or info.get("live_status") == "is_upcoming":
-            return "暂不支持直播"
-
-    options = dict(outtmpl=str(folder / "video.%(ext)s"), noplaylist=True, playlist_items="1",
-                   format="bv*[ext=mp4]/bv*/best", quiet=True, no_warnings=True,
-                   noprogress=True, cachedir=False, socket_timeout=20, retries=2,
-                   fragment_retries=2, match_filter=reject_live, windowsfilenames=True)
-    if urlsplit(url).hostname in {"127.0.0.1", "localhost", "::1"}:
-        options["proxy"] = ""
-    try:
-        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), YoutubeDL(options) as dl:
-            dl.download([url])
-    except Exception:
-        # Download errors may contain cookies, signed URLs or remote page text.
-        raise ValueError("链接读取失败。请检查网络、链接有效期及访问权限。需要登录或平台限制时，请选择本地视频。") from None
-    files = [p for p in folder.glob("video.*") if p.is_file() and p.suffix not in (".part", ".ytdl")]
-    if len(files) != 1 or not files[0].stat().st_size:
-        raise ValueError("未取得可用视频。请选择单条非直播视频，或使用本地文件。")
-    return files[0]
-
-
 def generate(value: str, output: Path, ready: dict):
+    from .shot_evidence import mask_warning
     from .shot_export import export_package, PROMPTS
     from .shot_frames import export_shots
+    from .shot_notes import motion_warning
     from .util import shot_span
+    from .web_video import read_page, seekable
 
     item = source(value)
     output.mkdir(exist_ok=True, parents=True)
+    online = isinstance(item, str)
+    title = "链接视频" if online else item.stem[:32]
+    level = mode(ready)
+
+    def progress(text):
+        emit("progress", text=text)
+
     with TemporaryDirectory(dir=output, prefix=".rea-") as tmp:
         work = Path(tmp)
-        if isinstance(item, str):
-            if not ready.get("links"):
-                raise ValueError("链接组件不可用，请选择本地文件，或在环境详情中查看安装提示。")
-            emit("progress", text="正在读取视频链接并下载临时副本…")
-            video = download(item, work)
-            title = "链接视频"
-        else:
-            video, title = item, item.stem[:32]
-        emit("progress", text="正在自动切镜，分析构图、运镜、光影与色彩…")
         package = work / "result"
-        report = package / "分析报告"
-        level = mode(ready)
-        count = export_shots(video, None, report, enhance=level == "完整增强",
-                             auto_describe=level == "视觉描述")
-        emit("progress", text="正在整理逐镜头提示词与参考帧…")
-        bundle = export_package(report / "shots.json", package / "逐镜头")
-        data = json.loads((bundle / "prompts.json").read_text(encoding="utf-8"))
+        package.mkdir()
+        report = (work if online else package) / "分析报告"
+
+        def analyze(video):
+            progress("正在自动切镜，分析构图、运镜、光影与色彩…")
+            return export_shots(video, None, report, enhance=level == "完整增强",
+                                auto_describe=level == "视觉描述")
+
+        if online:
+            if not ready.get("links"):
+                raise ValueError("链接组件不可用，请在环境详情中查看安装提示。")
+            progress("正在解析分享链接，查找网页中的视频…")
+            media, share = read_page(item, progress)
+            with seekable(media) as video:
+                count = analyze(video)
+        else:
+            count = analyze(item)
+            progress("正在整理逐镜头提示词与参考帧…")
+            export_package(report / "shots.json", package / "逐镜头")
+        data = json.loads((report / "shots.json").read_text(encoding="utf-8"))
+        if online and share:
+            from .shot_prompts import add_prompts
+            share.filter_prompts(data["shots"])
+            count = len(data["shots"])
+            add_prompts(data)
         lines = [f"{title}  ·  {count} 个镜头  ·  {level}",
-                 "自动草稿，请结合参考帧核对动作与材质。" if ready.get("vision") else
+                 "自动草稿，请对照原片核对动作与材质。" if ready.get("vision") else
                  "仅使用画面测量和规则，请补充主体、场景与动作。", ""]
         for shot in data["shots"]:
             lines += [f"镜头 {shot['id']:03d}    {shot_span(shot)}", ""]
             for key, label in PROMPTS.items():
-                lines += [f"【{label}】", shot["prompts"][key], ""]
-            if shot["warnings"]:
-                lines += ["复核提示  " + " ".join(shot["warnings"]), ""]
+                lines += [f"【{label}】", shot[key], ""]
+            warning = motion_warning(shot.get("tracking") or {}) + mask_warning(shot)
+            if warning:
+                lines += ["复核提示  " + warning, ""]
         result = package / "提示词.txt"
         result.write_text("\n".join(lines), encoding="utf-8-sig")
         dest = output / f"{title}_{datetime.now():%Y%m%d_%H%M%S_%f}"
         package.rename(dest)
-    return dict(file=str(dest / result.name), count=count, level=level)
+    return dict(file=str(dest / result.name), count=count, level=level, text_only=online)
 
 
 def main():

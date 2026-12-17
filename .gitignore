@@ -15,6 +15,7 @@ venv/
 .coverage
 htmlcov/
 输出/
+.rea-*/
 *.lnk
 提示词.txt
 逐镜头/

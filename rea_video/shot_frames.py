@@ -19,13 +19,14 @@ from .shot_analysis import analyze_shots, analysis_markdown, save_palette
 from .shot_descriptions import load_descriptions, restore_sources
 from .shot_prompts import add_prompts
 from .util import fmt_shot_time as fmt_time, shot_span, write_json
+from .web_video import MemoryVideo
 
 ROLES = ("start", "middle", "end")
 TRANSITIONS = {"start": "片头", "cut": "硬切", "jump": "跳切", "wipe": "擦除",
                "dissolve": "叠化", "fade": "淡入淡出", "slide": "滑动", "flash": "闪白"}
 
 
-def _timeline(video: Path) -> tuple[dict, list[int], list[float]]:
+def _timeline(video: Path | MemoryVideo) -> tuple[dict, list[int], list[float]]:
     # Decode in presentation order, matching FFmpeg's select(n). Packet order can
     # differ with B-frames. Keep integer ticks so seconds never lose provenance.
     cmd = ["ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
@@ -124,7 +125,7 @@ def _plan(ranges: list[tuple[float, float]], pts: list[int], times: list[float])
     return shots
 
 
-def _detect(video: Path, info: VideoInfo, duration: float, pts: list[int], times: list[float]) -> list[dict]:
+def _detect(video: Path | MemoryVideo, info: VideoInfo, duration: float, pts: list[int], times: list[float]) -> list[dict]:
     from .shots import build_track, detect_shots
 
     track = build_track(str(video), info, stream="V:0")
@@ -337,12 +338,13 @@ def refresh_prompts(path: Path, descriptions: Path | None = None, *, auto_descri
         raise MediaError(f"无法读写镜头报告：{exc}") from exc
 
 
-def export_shots(video: Path, ranges: Path | None, out: Path, descriptions: Path | None = None,
+def export_shots(video: Path | MemoryVideo, ranges: Path | None, out: Path, descriptions: Path | None = None,
                  *, auto_describe: bool = False, enhance: bool = False, notes: bool = False) -> int:
     require_tools()
-    video = video.resolve()
-    if not video.is_file():
-        raise MediaError(f"找不到本地视频文件：{video}")
+    if not isinstance(video, MemoryVideo):
+        video = video.resolve()
+        if not video.is_file():
+            raise MediaError(f"找不到本地视频文件：{video}")
     try:
         source, pts, times = _timeline(video)
         info = video_info(video)
@@ -369,7 +371,7 @@ def export_shots(video: Path, ranges: Path | None, out: Path, descriptions: Path
                     image.save(work / frame["thumbnail"], quality=88)
             _write_reports(work, {"source": source, "mode": mode, "shots": shots}, out, descriptions,
                            work if auto_describe or enhance else None, enhance, (video, pts, times), notes)
-            protected = {p.resolve() for p in (video, ranges, descriptions) if p is not None}
+            protected = {p.resolve() for p in (video, ranges, descriptions) if isinstance(p, Path)}
             _publish(work, out / "shots.json", protected, enhance)
         return len(shots)
     except OSError as exc:

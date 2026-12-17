@@ -145,7 +145,7 @@ def _measure(samples: ShotSamples, shot: Shot) -> dict:
     }
 
 
-def analyze_shots(video: Path, info: VideoInfo, rows: list[dict], times: list[float]) -> None:
+def analyze_shots(video: Path | str, info: VideoInfo, rows: list[dict], times: list[float]) -> None:
     # Both modes use the same half-open frame bounds and actual presentation times.
     timeline = np.asarray(times)
     shots = [Shot(r["id"], r["start_frame"], r["end_frame"], info.fps, times=timeline,

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resolve public share pages, including Douyin short links, in the desktop app. Buffer video in memory and keep only the combined prompt text for links. Local clips retain their full output packages.
+
 - Add a Windows desktop window with startup diagnostics, local file and public link input, automatic selection of available local models and a combined Chinese prompt text file.
 
 - Distinguish the exclusive cut boundary from the last visible frame. Show millisecond timestamps, local range files and review reminders for short shots and inferred transitions.

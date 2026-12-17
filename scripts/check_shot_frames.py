@@ -86,6 +86,7 @@ class ShotFramesTest(unittest.TestCase):
         self.assertEqual(source(f'"{self.video}"'), self.video.resolve())
         url = "https://example.invalid/v?id=23&key=a"
         self.assertEqual(source(f"复制此分享文字 {url}，查看视频"), url)
+        self.assertEqual(source(f"复制打开抖音，看看【示例作品】 [{url}]({url})\u00a0分享口令"), url)
         for invalid in ("", "ftp://example.invalid/path", "https://me:secret@host/v", f"{url} {url}"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 source(invalid)
@@ -115,19 +116,139 @@ class ShotFramesTest(unittest.TestCase):
         out = self.root / "链接 成品"
         url = "https://example.invalid/video?token=private-test"
 
-        def fetch(link, work):
+        def fetch(link, progress):
             self.assertEqual(link, url)
-            return Path(shutil.copy(self.video, work / "video.mp4"))
+            return self.video.read_bytes(), None
 
-        with redirect_stdout(io.StringIO()), patch("rea_video.desktop_job.download", side_effect=fetch):
+        with redirect_stdout(io.StringIO()), patch("rea_video.web_video.read_page", side_effect=fetch):
             row = generate(url, out, {"links": True})
         self.assertTrue(Path(row["file"]).is_file())
+        self.assertTrue(row["text_only"])
+        self.assertEqual(row["count"], 2)
+        self.assertEqual([p for p in out.rglob("*") if p.is_file()], [Path(row["file"])])
+        text = Path(row["file"]).read_text(encoding="utf-8-sig")
+        self.assertIn("00:00.900", text)
+        self.assertIn("00:01.900", text)
+        self.assertNotIn("127.0.0.1", text)
+        for kind in ("图生视频", "文生视频", "负面提示词"):
+            self.assertEqual(text.count(f"【{kind}】"), 2)
         self.assertFalse(list(out.rglob("*.mp4")))
         self.assertFalse(any(b"private-test" in p.read_bytes() for p in out.rglob("*") if p.is_file()))
-        with redirect_stdout(io.StringIO()), patch("rea_video.desktop_job.download", side_effect=ValueError):
+        with redirect_stdout(io.StringIO()), patch("rea_video.web_video.read_page", side_effect=ValueError):
             with self.assertRaises(ValueError):
                 generate(url, out, {"links": True})
         self.assertEqual(list(out.iterdir()), [Path(row["file"]).parent])
+
+    def test_desktop_memory_limit_and_short_read(self):
+        from rea_video.web_video import _read, LinkError
+        for length in (None, "12", "5"):
+            response = io.BytesIO(b"abcd")
+            response.headers = {"Content-Length": length}
+            with patch("rea_video.web_video.MAX_VIDEO", 3 if length != "5" else 6):
+                with self.assertRaises(LinkError):
+                    _read(response, bytearray())
+
+    def test_desktop_public_share_page(self):
+        try:
+            from yt_dlp import YoutubeDL
+        except ImportError:
+            self.skipTest("optional desktop dependencies")
+        from rea_video.web_video import read_page
+        link = "https://v.douyin.com/fixture/"
+        video = "https://media.invalid/signed?key=private-test"
+        item = {"aweme_id": "1234", "video": {"play_addr": {"url_list": [video]}}}
+        state = {"loaderData": {"page": {"videoInfoRes": {"item_list": [item]}}}}
+        page = "window._ROUTER_DATA = " + json.dumps(state) + ";</script>"
+        body = self.video.read_bytes()
+        requests = []
+
+        def serve(request, **kwargs):
+            requests.append(request.url if hasattr(request, "url") else request.full_url)
+            response = io.BytesIO([b"", page.encode(), body][len(requests)-1])
+            response.status = 206
+            response.headers = {"Content-Range": f"bytes 0-{len(body)-1}/{len(body)}"}
+            response.url = "https://www.douyin.com/video/1234"
+            return response
+
+        with patch.object(YoutubeDL, "urlopen", side_effect=serve), \
+                patch("rea_video.web_video.urlopen", side_effect=serve):
+            self.assertEqual(read_page(link, lambda text: None)[0], body)
+        self.assertEqual(requests, [link, "https://www.iesdouyin.com/share/video/1234/", video])
+
+    def test_desktop_inconsistent_player_range(self):
+        from rea_video.web_video import _player_bytes, LinkError
+        response = io.BytesIO(b"abc")
+        response.status = 206
+        response.headers = {"Content-Range": "bytes 1-3/4"}
+        with patch("rea_video.web_video.urlopen", return_value=response), self.assertRaises(LinkError):
+            _player_bytes(dict(url="https://media.invalid/movie", http_headers={}), lambda s: None)
+
+    def test_desktop_retries_after_partial_response(self):
+        from unittest.mock import MagicMock
+        from rea_video.web_video import _player_bytes
+        interrupted = MagicMock()
+        interrupted.__enter__.return_value = interrupted
+        interrupted.status = 200
+        interrupted.headers = {}
+        interrupted.read.side_effect = [b"abc", TimeoutError()]
+        complete = io.BytesIO(b"abcdef")
+        complete.status = 200
+        complete.headers = {"Content-Length": "6"}
+        with patch("rea_video.web_video.urlopen", side_effect=[interrupted, complete]):
+            data = _player_bytes(dict(url="https://media.invalid/demo", http_headers={}), lambda s: None)
+        self.assertEqual(data, b"abcdef")
+
+    def test_desktop_share_end_card_requires_time_and_text(self):
+        from rea_video.web_video import DouyinShare
+        for duration, caption, expected in ((12, "抖音搜索", 1), (15, "抖音搜索", 2), (12, "片尾", 2)):
+            with self.subTest(duration=duration, caption=caption):
+                shots = [
+                    {"start": 0, "end": 12, "screen_text": [{"text": text} for text in
+                        ("夏日", "抖音号：测试", "Q 演示", "抖音")]},
+                    {"start": 12, "end": 15, "screen_text": [{"text": caption}]},
+                ]
+                DouyinShare(duration, "演示").filter_prompts(shots)
+                self.assertEqual(len(shots), expected)
+                self.assertEqual(shots[0]["screen_text"], [{"text": "夏日"}])
+
+    def test_desktop_embedded_public_video(self):
+        import http.server
+        import threading
+        try:
+            from yt_dlp import YoutubeDL
+        except ImportError:
+            self.skipTest("optional desktop dependencies")
+        from rea_video.web_video import read_page
+        media = self.video.read_bytes()
+
+        class Page(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/watch":
+                    kind, payload = "text/html", b'<html><video src="/demo.mp4"></video></html>'
+                elif self.path == "/demo.mp4":
+                    kind, payload = "video/mp4", media
+                else:
+                    return self.send_error(404)
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch.object(YoutubeDL, "download", side_effect=AssertionError("no disk downloader")):
+                    for page in ("watch", "demo.mp4"):
+                        url = f"http://127.0.0.1:{server.server_port}/{page}"
+                        self.assertEqual(read_page(url, lambda text: None)[0], media)
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_manual_two_shots(self):
         _, data = self.check_two_shots([{"start": 0, "end": 1}, {"start": 1, "end": 2}])
