@@ -2,7 +2,7 @@
 
 Turn a local video into an editable, shot-by-shot set of reference frames, image-to-video prompts and text-to-video prompts.
 
-[中文说明](i18n/README_zh.md) · [Worked example](examples/README.md) · [Local models](docs/local-models.md) · [Release notes](docs/releases/v0.1.0.md)
+[中文说明](i18n/README_zh.md) · [完整使用流程 (Chinese workflow)](docs/workflow.md) · [Worked example](examples/README.md) · [Local models](docs/local-models.md) · [Release notes](docs/releases/v0.1.0.md)
 
 This v0.1.0 fork builds on [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video). The `shot-*` workflow runs locally. Automatic cuts, frame extraction, measurement, editing, packaging, batch processing and study notes work without model weights, accounts or API keys. The CLI has English help. Shot reports and prompt templates are in Chinese.
 

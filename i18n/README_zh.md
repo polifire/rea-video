@@ -2,7 +2,7 @@
 
 把本地视频拆成镜头，逐镜校对画面描述，再导出参考帧、图生视频和文生视频提示词。
 
-[English](../README.md) · [示例与预期结果](../examples/README.md) · [字段和降级规则](../docs/shot-frames.md) · [可选模型安装](../docs/local-models.md) · [更新记录](../CHANGELOG.md)
+[English](../README.md) · [完整使用流程](../docs/workflow.md) · [示例与预期结果](../examples/README.md) · [字段和降级规则](../docs/shot-frames.md) · [可选模型安装](../docs/local-models.md) · [更新记录](../CHANGELOG.md)
 
 此版本基于 [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) 修改。基础流程在本机运行，无需账号、密钥或模型权重。自动切镜、手动区间、逐镜分析、人工校对、批量处理和打包均可离线使用。提示词和报告使用中文。
 
