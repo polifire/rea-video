@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .media import VideoInfo, iter_frames
+# The offline shot workflow requests an explicit video stream and strict decoding.
+from .media import MediaError, VideoInfo, iter_frames
 from .shots import Shot
 
 ANALYSIS_W = 480
@@ -253,12 +254,15 @@ def collect_samples(path: str, info: VideoInfo, shot: Shot, n_frames: int = 16, 
     return c.out
 
 
-def collect_all_samples(path: str, info: VideoInfo, shots: list[Shot], n_frames: int = 16, n_motion: int = 24) -> dict[int, ShotSamples]:
+def collect_all_samples(path: str, info: VideoInfo, shots: list[Shot], n_frames: int = 16, n_motion: int = 24,
+                        *, stream: str | None = None, strict: bool = False) -> dict[int, ShotSamples]:
     """collect_samples for every shot from one decode of the whole video (a decode per shot starts each time from the
     key frame before the shot, so a video with many cuts decodes much of itself several times over)."""
     cols = sorted((_Samples(s, n_frames, n_motion) for s in shots), key=lambda c: c.shot.start_frame)
     k = 0
-    for g, bgr in enumerate(iter_frames(path, info, ANALYSIS_W)):
+    decoded = 0
+    for g, bgr in enumerate(iter_frames(path, info, ANALYSIS_W, stream=stream)):
+        decoded = g + 1
         while k < len(cols) and g >= cols[k].shot.end_frame:
             k += 1
         if k == len(cols):
@@ -266,6 +270,8 @@ def collect_all_samples(path: str, info: VideoInfo, shots: list[Shot], n_frames:
         c = cols[k]
         if g >= c.shot.start_frame:
             c.add(g - c.shot.start_frame, bgr)
+    if strict and cols and decoded < cols[-1].shot.end_frame:
+        raise MediaError(f"镜头分析只解码了 {decoded} 帧，至少需要 {cols[-1].shot.end_frame} 帧")
     return {c.shot.index: c.out for c in cols}
 
 

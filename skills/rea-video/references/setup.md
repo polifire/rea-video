@@ -1,9 +1,15 @@
 # 安装与 VLM 配置
 
-## 安装（一次性）
+## 离线镜头命令
+
+使用包含 `rea_video/shot_frames.py` 和 `pyproject.toml` 的这个分支。在独立 Python 3.10+ 环境中从源码根目录运行 `python -m pip install .`，再运行 `rea-video --version` 和 `rea-video doctor --base`。已有 `shots.json` 的普通刷新和离线导出不依赖 FFmpeg。从视频开始分析需要 PATH 中有 ffmpeg 和 ffprobe。详见 [离线工作流](shot-frames.md)。
+
+可选增强在源码的 `docs/local-models.md` 中说明。用 Python 3.12 运行 `scripts/setup_local_models.py --envs both` 安装两个独立 CPU 环境。使用 `--archives 本地下载目录` 安装已下载的两个 PP-OCRv5 Mobile 推理包和 SAM 2.1 Small 权重。无参数只读检查校验值。`REA_LOCAL_AI_HOME` 默认指向 `~/.rea-video/local-ai`，目录下有 `envs/ocr`、`envs/vision`、`models/ocr` 和 `models/sam2`。Ollama 在本机 `127.0.0.1:11434` 提供 `qwen3-vl:4b-instruct`。使用 `rea-video doctor --enhance` 检查。离线任务跳过以下上游 VLM 配置。
+
+## 原项目完整拆解的附加安装
 
 ```bash
-pip install "rea-video[ocr] @ git+https://github.com/JuneYaooo/rea-video"   # 需要 ffmpeg；Python ≥ 3.10
+python -m pip install ".[ocr]"   # 需要 ffmpeg；Python ≥ 3.10
 # 或在仓库里：bash scripts/install_skill.sh（装 CLI 并把 skill 链接到各 agent 目录）
 rea-video --help
 ```
@@ -12,8 +18,8 @@ rea-video --help
 
 ```powershell
 winget install Gyan.FFmpeg     # 或 choco install ffmpeg；装完新开一个终端
-git clone https://github.com/JuneYaooo/rea-video; cd rea-video
-pip install ".[ocr]"
+# 在本分支源码根目录执行
+python -m pip install ".[ocr]"
 New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
 New-Item -ItemType Junction -Path "$HOME\.claude\skills\rea-video" -Target "$PWD\skills\rea-video"
 ```
@@ -23,9 +29,9 @@ Windows 上 `pip` 用的是 PATH 里第一个 Python：同时装过 3.8 和 3.12
 `Junction` 不需要管理员权限（`SymbolicLink` 需要）；仓库路径带中文或空格不用特殊处理。`rea-video pdf` 会用 `Program Files` 或 `%LOCALAPPDATA%` 下的 Chrome / Edge，装在别处就设 `REA_CHROME`。
 
 pip 报 `externally-managed-environment`（Homebrew / 新版 Ubuntu 的系统 Python）时，不要加 `--break-system-packages`，改用
-`pipx install "rea-video[ocr] @ git+https://github.com/JuneYaooo/rea-video"`，或直接跑 `install_skill.sh`（会自动改用 pipx 或仓库内 `.venv`）。
+`pipx install ".[ocr]"`，或直接跑 `install_skill.sh`（会自动改用 pipx 或仓库内 `.venv`）。
 
-报 `onnxruntime` 找不到匹配的安装包（如 `no wheels with a matching Python ABI tag`）时，是默认 Python 太新、依赖还没出对应版本：换一个 3.10–3.14 的解释器，`pipx install --python python3.12 "rea-video[ocr] @ git+https://github.com/JuneYaooo/rea-video"` 或 `PYTHON_BIN=python3.12 bash scripts/install_skill.sh`。`install_skill.sh` 自动选解释器时已经优先 3.10–3.14。3.10–3.14 都能装全 `[ocr]`：3.12 及以下用 `rapidocr-onnxruntime`，3.13 起自动换成 `rapidocr` 3。
+报 `onnxruntime` 找不到匹配的安装包（如 `no wheels with a matching Python ABI tag`）时，是默认 Python 太新、依赖还没出对应版本：换一个 3.10–3.14 的解释器，`pipx install --python python3.12 ".[ocr]"` 或 `PYTHON_BIN=python3.12 bash scripts/install_skill.sh`。`install_skill.sh` 自动选解释器时已经优先 3.10–3.14。3.10–3.14 都能装全 `[ocr]`：3.12 及以下用 `rapidocr-onnxruntime`，3.13 起自动换成 `rapidocr` 3。
 
 在 Python 3.12 及以下手动装了 `[ocr]` 时，OCR 依赖会再装一套 `opencv-python`，和 rea-video 用的 `opencv-python-headless` 抢同一个 `cv2` 目录。装完跑一次：
 `pip uninstall -y opencv-python && pip install --force-reinstall --no-deps "opencv-python-headless>=4.8,<5"`（`install_skill.sh` 会自动做）。

@@ -1,4 +1,4 @@
-"""rea-video command line."""
+"""rea-video command line, extended with offline shot commands and diagnostics."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ from pathlib import Path
 from .util import ASR_LANGS, LOG, OCR_LANGS, load_env_files, read_json, setup_logging, read_image, write_json
 from .i18n import LANGS, T, U, set_lang, set_ui_lang
 from .classify import LABELS
-from .vlm import vlm_note
+from . import __version__
 
 
 
@@ -312,6 +312,58 @@ def cmd_probe(args) -> int:
     print(json.dumps({"width": info.width, "height": info.height, "fps": info.fps, "duration": info.duration,
                       "vcodec": info.vcodec, "aspect_ratio": info.aspect_ratio, "provenance": p}, ensure_ascii=False, indent=2))
     return 0
+
+
+def cmd_shot_frames(args) -> int:
+    from .shot_frames import export_shots
+
+    out = args.out or Path("out") / (args.video.stem + "-shots")
+    count = export_shots(args.video, args.ranges, out, args.descriptions,
+                         auto_describe=args.auto_describe, enhance=args.enhance, notes=args.notes)
+    print(U(f"已导出 {count} 个镜头", f"Exported {count} shot(s)"))
+    print(out / "shots.json")
+    print(out / "shots.md")
+    if args.notes:
+        print(out / "notes.md")
+    print(args.descriptions if args.descriptions and not (args.auto_describe or args.enhance)
+          else out / "descriptions.json")
+    return 0
+
+
+def cmd_shot_prompts(args) -> int:
+    from .shot_frames import refresh_prompts
+
+    count = refresh_prompts(args.report, args.descriptions,
+                            auto_describe=args.auto_describe, enhance=args.enhance, notes=args.notes)
+    print(U(f"已更新 {count} 个镜头的本地提示词", f"Updated local prompts for {count} shot(s)"))
+    print(args.report)
+    print(args.report.with_suffix(".md"))
+    if args.notes:
+        print(args.report.parent / "notes.md")
+    print(args.descriptions if args.descriptions and not (args.auto_describe or args.enhance)
+          else args.report.parent / "descriptions.json")
+    return 0
+
+
+def cmd_shot_export(args) -> int:
+    from .shot_export import export_package
+
+    out = export_package(args.report, args.out, notes=args.notes)
+    print(out / "prompts.md")
+    print(out / "prompts.json")
+    if args.notes:
+        print(out / "notes.md")
+    return 0
+
+
+def cmd_shot_batch(args) -> int:
+    from .shot_batch import run_batch
+
+    summary, total, failed = run_batch(args.videos, args.manifest, args.out, notes=args.notes,
+                                       auto_describe=args.auto_describe, enhance=args.enhance)
+    print(U(f"成功 {total-failed} 项，失败 {failed} 项", f"{total-failed} succeeded, {failed} failed"))
+    print(summary)
+    return 1 if failed else 0
 
 
 def cmd_eval(args) -> int:
@@ -673,6 +725,7 @@ def cmd_drive(args) -> int:
 def cmd_summary(args) -> int:
     """Compact, agent-friendly view of a breakdown (instead of reading the whole JSON)."""
     from .i18n import T, join
+    from .vlm import vlm_note
 
     b = read_json(Path(args.breakdown))
     set_lang(b.get("lang", "zh"))
@@ -1018,12 +1071,18 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(stream, "reconfigure") and (stream.encoding or "").lower().replace("-", "") != "utf8":
             stream.reconfigure(encoding="utf-8", errors="replace")
     set_ui_lang(_cli_lang(argv))
-    ap = argparse.ArgumentParser(prog="rea-video", description="逆向拆解视频：逐镜头判断实拍 / AI 生成 / 代码渲染 / 混合，并生成复刻方案")
+    ap = argparse.ArgumentParser(prog="rea-video", description="离线逐镜头分析、校对和导出视频生成提示词，也支持原有视频拆解流程")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}", help="显示版本号")
     ap.add_argument("-v", "--verbose", action="store_true", help="输出调试日志与完整异常堆栈")
     ap.add_argument("--env-file", help="额外的 .env（例如 capsule-cinema/.env，用于 VLM 配置）")
     ap.add_argument("--lang", dest="root_lang", choices=LANGS, default=argparse.SUPPRESS,
                     help="命令行帮助和提示的语言：zh（默认）/ en；用在 decompose、apply-review 上时也决定报告语言")
     sub = ap.add_subparsers(dest="cmd", required=True)
+
+    doctor = sub.add_parser("doctor", help="自检基础环境和可选本地模型，不下载文件")
+    scope = doctor.add_mutually_exclusive_group()
+    scope.add_argument("--base", action="store_true", help="只检查基础依赖，不访问 Ollama")
+    scope.add_argument("--enhance", action="store_true", help="要求完整增强环境，缺少任一项时返回非零退出码")
 
     d = sub.add_parser("decompose", help="拆解一条视频")
     d.add_argument("video")
@@ -1061,6 +1120,36 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("video")
     p.add_argument("--tags", action="store_true")
     p.set_defaults(func=cmd_probe)
+
+    sf = sub.add_parser("shot-frames", help="自动切镜或指定区间，抽帧、本地分析并生成视频提示词")
+    sf.add_argument("video", type=Path, help="本地视频文件")
+    sf.add_argument("--ranges", type=Path, help="手动区间 JSON（start、end 单位为秒），省略时由 rea-video 本地自动切镜")
+    sf.add_argument("-o", "--out", type=Path, help="输出目录（默认 out/<视频名>-shots）")
+    sf.set_defaults(func=cmd_shot_frames)
+
+    prompts = sub.add_parser("shot-prompts", help="结合镜头描述和已有分析生成文生视频与图生视频提示词")
+    prompts.add_argument("report", type=Path, help="含逐镜头分析的 shots.json（原地更新 JSON 和同名 Markdown）")
+    prompts.set_defaults(func=cmd_shot_prompts)
+    package = sub.add_parser("shot-export", help="从现有 shots.json 离线导出逐镜头参考图、提示词和分析")
+    package.add_argument("report", type=Path, help="已有镜头报告 shots.json")
+    package.add_argument("-o", "--out", type=Path, help="成品包目录（默认在报告旁创建 <报告名>-export）")
+    package.set_defaults(func=cmd_shot_export)
+
+    batch = sub.add_parser("shot-batch", help="批量分析本地视频，逐个导出成品包并汇总")
+    batch.add_argument("videos", type=Path, nargs="*", help="一个或多个视频，或一份 JSON 清单")
+    batch.add_argument("--manifest", type=Path, help="任务清单 JSON 数组，每项包含 video，可选 ranges 和 out")
+    batch.add_argument("-o", "--out", type=Path, default=Path("out/batch"), help="批量根目录（默认 out/batch）")
+    batch.set_defaults(func=cmd_shot_batch)
+
+    for command in (sf, prompts, package, batch):
+        command.add_argument("--notes", action="store_true", help="用已有测量和跟踪数据生成 notes.md")
+    for command in (sf, prompts, batch):
+        command.add_argument("--enhance", action="store_true",
+                             help="启用本机 PaddleOCR 文字识别、SAM 2 分割和镜头内单主体跟踪，含 --auto-describe")
+        command.add_argument("--auto-describe", action="store_true",
+                             help="用本机 Ollama 的 qwen3-vl:4b-instruct 补全 descriptions.json 空字段，保留已填内容")
+    for command in (sf, prompts):
+        command.add_argument("--descriptions", type=Path, help="手动描述 JSON（默认读取报告目录的 descriptions.json，首次自动创建）")
 
     e = sub.add_parser("eval", help="在带标注的样本集上评测拆解准确率")
     e.add_argument("labels", help="labels.yaml")
@@ -1263,7 +1352,11 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "lang", None) is None and getattr(args, "root_lang", None):
         args.lang = args.root_lang  # `rea-video --lang en decompose ...`: the subcommand's own default would drop it
     setup_logging(args.verbose)
-    _env(args)
+    if args.cmd == "doctor":
+        from .doctor import diagnose
+        return diagnose(base_only=args.base, require_enhance=args.enhance)
+    if args.cmd != "shot-export" and (not args.cmd.startswith("shot-") or getattr(args, "env_file", None)):
+        _env(args)
     from .media import MediaError
 
     try:

@@ -40,7 +40,7 @@ def passthrough_args() -> list[str]:
 def require_tools(tools: tuple[str, ...] = ("ffmpeg", "ffprobe")) -> None:
     for tool in tools:
         if not shutil.which(tool):
-            raise MediaError(f"{tool} not found on PATH")
+            raise MediaError(f"找不到 {tool}（{tool} not found on PATH）。请安装 FFmpeg 并将 ffmpeg 和 ffprobe 加入 PATH。")
 
 
 def ffprobe(path: str | Path) -> dict:
@@ -160,7 +160,7 @@ def scaled_size(info: VideoInfo, width: int) -> tuple[int, int]:
     return width, max(2, height)
 
 
-def frame_timing(path: str | Path, n: int, fps: float) -> tuple[np.ndarray | None, float | None]:
+def frame_timing(path: str | Path, n: int, fps: float, *, stream: str = "v:0") -> tuple[np.ndarray | None, float | None]:
     """Return frame timestamps and the last frame's end, relative to the first packet PTS.
 
     Use packet timing only when it lines up with the decoded frame count. Constant-rate
@@ -169,7 +169,7 @@ def frame_timing(path: str | Path, n: int, fps: float) -> tuple[np.ndarray | Non
     if n < 1 or fps <= 0:
         return None, None
     try:
-        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream,
                               "-show_entries", "packet=pts_time,duration_time", "-of", "json", str(path)],
                              check=True, capture_output=True, text=True, encoding="utf-8", timeout=120).stdout
         packets = json.loads(out).get("packets", [])
@@ -211,6 +211,8 @@ def iter_frames(
     gray: bool = False,
     fps: float | None = None,
     crop: tuple[float, float, float, float] | None = None,
+    *,
+    stream: str | None = None,
 ) -> Iterator[np.ndarray]:
     """Yield decoded frames (BGR uint8, or gray if gray=True) at the requested width.
     By default frames are passed through untouched (no fps resampling) so duplicate-frame
@@ -239,6 +241,8 @@ def iter_frames(
         # half a frame early: a start rounded to just past a frame's timestamp would drop that frame
         cmd += ["-ss", f"{max(start - 0.5 / info.fps, 0.0) if info.fps > 0 else start:.4f}"]
     cmd += ["-i", str(path)]
+    if stream is not None:
+        cmd += ["-map", f"0:{stream}"]
     if duration is not None:
         cmd += ["-t", f"{max(duration, 0.01):.4f}"]
     pix = "gray" if gray else "bgr24"
@@ -289,9 +293,11 @@ def extract_frame(path: str | Path, t: float, out_path: str | Path, width: int |
     return out_path
 
 
-def extract_frames(path: str | Path, picks: list[tuple[int, str | Path]], width: int | None = None) -> list[Path]:
+def extract_frames(path: str | Path, picks: list[tuple[int, str | Path]], width: int | None = None,
+                   *, strict: bool = False) -> list[Path]:
     """Frames by index (decode order, as the frame track counts them) to JPEG files, all from one decode: the same
-    pictures extract_frame writes for those frames, without a seek and a decode from the key frame before each."""
+    pictures extract_frame writes for those frames, without a seek and a decode from the key frame before each.
+    Strict exports match ffprobe's V:0 stream and never substitute another frame on decode failure."""
     if not picks:
         return []
     by_frame: dict[int, list[Path]] = {}
@@ -302,9 +308,12 @@ def extract_frames(path: str | Path, picks: list[tuple[int, str | Path]], width:
     try:
         sel = _any_frame(order)
         vf = f"select='{sel}'" + (f",scale={width}:-2" if width else "")
-        cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(path), "-vf", vf, *passthrough_args(), "-q:v", "2", str(tmp / "f_%06d.jpg")]
+        opts = ["-xerror", "-i", str(path), "-map", "0:V:0"] if strict else ["-i", str(path)]
+        cmd = ["ffmpeg", "-v", "error", "-y", *opts, "-vf", vf, *passthrough_args(), "-q:v", "2", str(tmp / "f_%06d.jpg")]
         _run_ffmpeg(cmd, f"{len(order)} frames")
         got = sorted(tmp.glob("f_*.jpg"))
+        if strict and len(got) != len(order):
+            raise MediaError(f"FFmpeg 抽帧数量不符：需要 {len(order)} 帧，实际得到 {len(got)} 帧")
         written = []
         for k, n in enumerate(order):
             for out in by_frame[n]:

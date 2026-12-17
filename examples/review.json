@@ -1,0 +1,7 @@
+{
+  "source": "red blue.mp4",
+  "shots": [
+    {"id": 1, "start_frame": 0, "end_frame": 10, "subject": "均匀的红色色块铺满画面", "action": "保持静止"},
+    {"id": 2, "start_frame": 10, "end_frame": 20, "subject": "均匀的蓝色色块铺满画面", "action": "保持静止"}
+  ]
+}

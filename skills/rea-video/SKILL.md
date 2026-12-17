@@ -1,9 +1,22 @@
 ---
 name: rea-video
-description: 逆向拆解一条视频是怎么做出来的——逐镜头判断实拍 / 影视片段 / AI 生成 / 3D 渲染 / 2D 动画 / 定格动画 / 代码模板渲染 / 录屏截图 / 静态图推拉 / 静帧，以及实拍是否经过 AI 加工（换脸、对口型、风格化），标出后期叠加层（逐句字幕时间轴、花字、标题、贴纸 / GIF / 表情包、画中画）和用户真实素材，拆解人声、背景音乐、音效（卡在哪个画面事件上）与剪辑节奏，并给出可执行的复刻方案（可用 capsule-cinema、ChatCut 等复刻）；也能抓魔术揭秘、反转、高潮、穿帮等特殊时刻，出逐帧图解和慢放。当用户给出参考视频、问"这条视频怎么做的 / 是不是 AI / 用了什么素材 / 怎么复刻 / 想二创或做一条同款 / 魔术怎么变的 / 抓高光"时使用。Use when the user shares a reference video and asks how it was made, whether it is AI, what footage it uses, how to remake it, or how a magic trick works; reply in the user's language.
+description: 离线逐镜头提取可校对的文生视频和图生视频提示词，支持自动切镜、手动区间、成品包、批量视频、拉片笔记和可选的本机视觉模型。Use for offline shot prompts, review, export and batch analysis. 也可逆向拆解一条视频是怎么做出来的——逐镜头判断实拍 / 影视片段 / AI 生成 / 3D 渲染 / 2D 动画 / 定格动画 / 代码模板渲染 / 录屏截图 / 静态图推拉 / 静帧，以及实拍是否经过 AI 加工（换脸、对口型、风格化），标出后期叠加层（逐句字幕时间轴、花字、标题、贴纸 / GIF / 表情包、画中画）和用户真实素材，拆解人声、背景音乐、音效（卡在哪个画面事件上）与剪辑节奏，并给出可执行的复刻方案（可用 capsule-cinema、ChatCut 等复刻）；也能抓魔术揭秘、反转、高潮、穿帮等特殊时刻，出逐帧图解和慢放。当用户给出参考视频、问"这条视频怎么做的 / 是不是 AI / 用了什么素材 / 怎么复刻 / 想二创或做一条同款 / 魔术怎么变的 / 抓高光"时使用。Use when the user shares a reference video and asks how it was made, whether it is AI, what footage it uses, how to remake it, or how a magic trick works; reply in the user's language.
 ---
 
-# rea-video：视频制作方式逆向拆解
+# rea-video · 离线镜头提示词与视频拆解
+
+## 先根据用户的交付目标选择流程
+
+用户要逐镜提示词、参考帧、手动区间、主体跟踪、批量导出、拉片笔记，或给的是 `shots.json` 时，走 [离线镜头工作流](references/shot-frames.md)。此流程无需进入下方的完整拆解或复刻步骤。
+
+1. 已有报告和首中尾图时优先 `rea-video shot-export shots.json --notes`。只需改文案时先编辑 `descriptions.json`，再执行 `rea-video shot-prompts shots.json`。原地刷新前确认该报告是工作副本。
+2. 从视频开始先用 `rea-video doctor --base` 自检，再运行 `rea-video shot-frames "视频.mp4" -o "out/镜头"`。有明确区间则加 `--ranges 区间.json`。多任务使用 `rea-video shot-batch --manifest 清单.json -o out/batch`。
+3. 仅按用户选择启用 `--auto-describe` 或 `--enhance`。增强使用本机 PaddleOCR、SAM 2 单主体跟踪和 Qwen3-VL。复核模型草稿，手动描述优先。需要笔记加 `--notes`。不调用云端模型、复刻工具或网页流程。
+4. 交付 `prompts.md`、`prompts.json` 和可移动的逐镜头成品目录。报告切点、草稿字段及运动不可靠的镜头。只有 JSON 时可刷新提示词并写笔记，缺原图时说明无法生成完整参考帧包。
+
+## 原项目的完整制作方式拆解
+
+以下部分仅用于用户另行要求的完整逆向拆解。
 
 你是视频制作的逆向工程师。用户给你一条视频，你要回答清楚：
 
@@ -141,7 +154,8 @@ rea-video summary out/ref/breakdown.json      # 用并入后的结果写回复
 
 | 文件 | 什么时候看 |
 |---|---|
-| `references/setup.md` | 安装、配置 VLM |
+| `references/shot-frames.md` | 离线提示词、成品包、批量任务、笔记与校对 |
+| `references/setup.md` | 安装与环境检查 |
 | `references/review.md` | 看图复核：融合规则、看不了图、原片判 AI、平台转码 |
 | `references/taxonomy.md` | 11 类画面、AI 加工、判断要点速查、易混对照 |
 | `references/audio.md` | 声音复核 |

@@ -1,4 +1,4 @@
-"""English text for `rea-video --help`, keyed by command and argument dest ("decompose", "decompose.vlm")."""
+"""English CLI help, extended with the offline shot workflow and diagnostics."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,11 @@ _OUT_DIR = "decompose output directory"
 _NO_VLM_AGENT = "no VLM this run (overrides vlm=on in prefs): write tasks for an agent that can read images"
 
 HELP = {
-    "": "Reverse-engineer a video shot by shot: live action / AI-generated / code-rendered / mixed, with a remake plan",
+    "": "Analyze shots, edit and export video prompts offline, or use the original breakdown workflow",
+    "version": "show version and exit",
+    "doctor": "check the base installation and optional local models without downloading files",
+    "doctor.base": "check base requirements only, without contacting Ollama",
+    "doctor.enhance": "require all optional checks to pass",
     "verbose": "print debug logs and full tracebacks on error",
     "env_file": "extra .env file (for example capsule-cinema/.env, for VLM settings)",
     "root_lang": "language of CLI help and messages: zh (default) / en; with decompose or apply-review it also sets the report language",
@@ -42,6 +46,29 @@ HELP = {
     "probe": "only show container metadata and source clues",
     "probe.video": "input video file",
     "probe.tags": "include raw container and stream tags",
+    "shot-frames": "extract frames, analyze detected or manual shots and generate prompts locally",
+    "shot-prompts": "refresh local video prompts from an existing shots.json",
+    "shot-export": "export per-shot references, prompts and analysis from a local report",
+    "shot-export.report": "existing shots.json",
+    "shot-export.out": "package directory (default: <report-stem>-export beside the report)",
+    "shot-batch": "process local videos in sequence, export packages and write a summary",
+    "shot-batch.videos": "video paths or a single JSON manifest",
+    "shot-batch.manifest": "JSON array of tasks with video and optional ranges and out",
+    "shot-batch.out": "batch root directory (default: out/batch)",
+    "shot-batch.enhance": "run local OCR, tracking and vision models",
+    "shot-batch.auto_describe": "fill missing fields with local Qwen3-VL",
+    **{f"{cmd}.notes": "write notes.md from saved measurements and tracking data"
+       for cmd in ("shot-export", "shot-batch", "shot-frames", "shot-prompts")},
+    "shot-prompts.auto_describe": "fill blank fields using local Ollama qwen3-vl:4b-instruct and saved frames",
+    "shot-frames.auto_describe": "fill blank fields using local Ollama qwen3-vl:4b-instruct",
+    "shot-frames.enhance": "run local OCR and SAM 2 single-subject tracking, including --auto-describe",
+    "shot-prompts.enhance": "run local OCR and SAM 2 tracking on saved frames, including --auto-describe",
+    "shot-prompts.report": "shot analysis JSON (updates the JSON and corresponding Markdown in place)",
+    "shot-prompts.descriptions": "manual shot descriptions (default: descriptions.json beside the report)",
+    "shot-frames.descriptions": "manual shot descriptions (default: descriptions.json in the output directory)",
+    "shot-frames.video": "local video file",
+    "shot-frames.ranges": "manual start/end times in seconds as a JSON array (default: local shot detection)",
+    "shot-frames.out": "output directory (default: out/<video-stem>-shots)",
 
     "eval": "measure breakdown accuracy on a labeled sample set",
     "eval.labels": "labels.yaml",

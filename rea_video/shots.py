@@ -113,10 +113,11 @@ def _hist(bgr: np.ndarray) -> np.ndarray:
     return h.flatten().astype(np.float32)
 
 
-def build_track(path: str, info: VideoInfo) -> FrameTrack:
+def build_track(path: str, info: VideoInfo, *, stream: str | None = None) -> FrameTrack:
+    """Allow the offline shot workflow to select the same stream as the timestamp probe."""
     hist_d, pix_d, chg, luma, thumbs, hists = [], [], [], [], [], []
     prev_h = prev_g = prev_c = None
-    for bgr in iter_frames(path, info, THUMB_W):
+    for bgr in iter_frames(path, info, THUMB_W, stream=stream):
         g = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
         h = _hist(bgr)
         if prev_h is None:
@@ -142,10 +143,10 @@ def build_track(path: str, info: VideoInfo) -> FrameTrack:
         hists.append(h)
         prev_h, prev_g, prev_c = h, g, bgr.astype(np.float32)
     fps = info.fps if info.fps > 0 else 30.0
-    times, last_frame_end = frame_timing(path, len(luma), fps)
+    times, last_frame_end = frame_timing(path, len(luma), fps, stream=stream or "v:0")
     # ffmpeg auto-selects the decoder stream; v:0 timing is unambiguous only
     # with one video stream (including any attached pictures).
-    if sum(stream.get("codec_type") == "video" for stream in info.raw.get("streams", [])) != 1:
+    if stream is None and sum(s.get("codec_type") == "video" for s in info.raw.get("streams", [])) != 1:
         last_frame_end = None
     return FrameTrack(fps=fps, hist_dist=np.array(hist_d), pix_diff=np.array(pix_d), changed=np.array(chg), luma=np.array(luma),
                       thumbs=thumbs, hists=hists, times=times,

@@ -5,14 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rea-video"
 version = "0.1.0"
-description = "Reverse engineer any video: shot-level production-method forensics (live action / AI video / code render / mixed) and remake planning."
+description = "Analyze video shots offline, review descriptions and export editable image-to-video and text-to-video prompts."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "Apache-2.0" }
 dependencies = [
   "numpy>=1.24,<3",
   "opencv-python-headless>=4.8,<5",
-  "Pillow>=9.0",
+  "Pillow>=9.1",
   "PyYAML>=6.0",
   "videomd>=1.2",        # VIDEO.md 拆片包的校验和读取（https://github.com/videomd/videomd）
   "onnxruntime>=1.16",   # 人声/配乐/音效分离（UVR MDX-Net 约 67 MB + BandIt v2 约 149 MB，首次运行自动下载）
@@ -41,4 +41,5 @@ include = ["rea_video*"]
 rea_video = ["capabilities/*.yaml", "capabilities/*.json", "capabilities/*.md", "capabilities/models/*.yaml"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["scripts", "tests"]
+python_files = ["check_shot_frames.py", "test_*.py", "*_test.py"]

@@ -1,0 +1,4 @@
+[
+  {"video": "../out/red blue.mp4", "out": "auto"},
+  {"video": "../out/red blue.mp4", "ranges": "ranges.json", "out": "manual"}
+]
