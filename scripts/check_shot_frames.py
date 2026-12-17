@@ -658,10 +658,27 @@ class ShotOutputTest(unittest.TestCase):
                 for p in folder.rglob("*") if p.is_file()}
 
     def check_links(self, folder):
+        # Windows TEMP can use an 8.3 alias such as RUNNER~1. Compare canonical paths.
+        folder = folder.resolve(strict=True)
         for md in folder.rglob("*.md"):
             for link in re.findall(r"\]\(([^)]+)\)", md.read_text(encoding="utf-8")):
                 path = (md.parent / unquote(link)).resolve()
                 self.assertTrue(path.is_relative_to(folder) and path.is_file(), f"{md} -> {link}")
+
+    def test_link_check_resolves_package_root_and_rejects_escape(self):
+        self.package.mkdir()
+        nested = self.package / "nested"
+        nested.mkdir()
+        alias = nested / ".."
+        page = self.package / "prompts.md"
+        (nested / "frame.jpg").touch()
+        page.write_text("[frame](nested/frame.jpg)", encoding="utf-8")
+        self.check_links(alias)
+        (self.root / "outside.jpg").touch()
+        for bad in ("../outside.jpg", "nested/missing.jpg"):
+            with self.subTest(link=bad), self.assertRaises(AssertionError):
+                page.write_text(f"[frame]({bad})", encoding="utf-8")
+                self.check_links(alias)
 
     def test_offline_package_and_reference_assets(self):
         self.assertFalse((self.base / self.data["source"]["filename"]).exists())
