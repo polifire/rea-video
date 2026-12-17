@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import re
 
-from .shot_evidence import SEPARATION
-from .util import fmt_time
+from .shot_evidence import SEPARATION, reliable_motion
+from .util import fmt_shot_time as fmt_time, shot_span
 
 
 CAMERA_TERMS = {
@@ -12,13 +12,12 @@ CAMERA_TERMS = {
     "tilt_up": "镜头上摇", "tilt_down": "镜头下摇", "push_in": "镜头推进",
     "pull_out": "镜头拉远", "rotation": "画面旋转", "handheld": "手持式晃动",
 }
-RELIABLE = {"subject", "camera", "static", "both"}
 
 
 def motion_warning(track: dict) -> str:
     """Describe limits without turning a failed separation into a camera instruction."""
     status = track.get("status")
-    if status == "ok" and track.get("separation") in RELIABLE:
+    if reliable_motion(track):
         return ""
     reasons = {
         "uniform": "纯色画面，无独立主体",
@@ -116,7 +115,7 @@ def render_notes(report: dict) -> str:
                if motion_warning(track) else tips[track["separation"]])
         if track.get("status") == "uniform":
             tip = "以参考图的主色和亮度为准，保持色面均匀，检查有无闪烁。"
-        lines += [f"## 镜头 {s['id']:03d} · {fmt_time(s['start'])} – {fmt_time(s['end'])}", "",
+        lines += [f"## 镜头 {s['id']:03d} · 首末帧 {shot_span(s)}", "",
                   "### 测得事实", "", *[f"- {line}" for line in facts], "",
                   "### 镜头术语", "", _terms(s["analysis"], track), "",
                   "### 复现建议", "", tip, ""]

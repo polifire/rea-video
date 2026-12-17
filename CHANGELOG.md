@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Distinguish the exclusive cut boundary from the last visible frame. Show millisecond timestamps, local range files and review reminders for short shots and inferred transitions.
+- Stream ffprobe frame metadata and preserve integer PTS, frame counts and alignment checks. Fall back to the three keyframes if any cached tracking image is missing.
+- Use `local-zh-v3` for new and refreshed prompts. Describe apparent scale changes conservatively when motion cannot be separated. Flag mask disagreements, clarify lighting and colour summaries, and show which descriptions still need review.
+- Pass independent masks, selected text and tracking evidence to the existing local vision model. Keep manual values and the original measurements when refreshing. To upgrade saved prompts, run `shot-prompts` on a working copy before export.
+
 ## v0.1.0 · 2026-12-17
 
 First local release candidate for the offline shot-prompt workflow, based on [JuneYaooo/rea-video at 5a36dda](https://github.com/JuneYaooo/rea-video/tree/5a36ddadd7e6eb91f6031775dc02a00ab88f5500). Existing breakdown commands and the Apache-2.0 attribution are retained.

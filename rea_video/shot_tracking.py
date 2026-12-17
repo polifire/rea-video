@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 from .media import MediaError, extract_frames
 from . import shot_evidence
 from .shot_evidence import ROLES, frame_path
-from .util import fmt_time
+from .util import fmt_shot_time as fmt_time
 
 
 def sample_indices(shot: dict, times: list[float]) -> list[int]:
@@ -259,6 +259,8 @@ def _saved_samples(shot, images, directory, work):
             name = f"{i:04d}.jpg"
             shutil.copyfile(cache / name, directory / name)
         return rows, "cached" if len(rows) > 3 else "keyframes"
+    # A partial cache must not prepend stale samples to the three fallback frames.
+    rows = []
     for i, (n, role) in enumerate(sorted(keys.items())):
         f = shot["frames"][role]
         with Image.open(frame_path(shot, role, images)) as im:

@@ -13,11 +13,12 @@ from .features import (ShotSamples, collect_all_samples, crop_box, kinematics_su
                        motion_summary, picture_box)
 from .media import MediaError, VideoInfo
 from .motion import palette
-from .shot_descriptions import FIELDS, description_source
-from .shot_evidence import ROLES, SEPARATION, selected_text
+from .shot_descriptions import FIELDS, SOURCE_LABELS, description_source, field_sources
+from .shot_evidence import ROLES, SEPARATION, mask_warning, reliable_motion, selected_text
 from .shots import Shot
-from .util import fmt_time
+from .util import fmt_shot_time as fmt_time, shot_span
 
+SIMILAR_LIGHT_RATIO = 1.10
 TRAJECTORIES = {
     "static": "整体画面基本稳定", "pan_left": "向左摇移", "pan_right": "向右摇移",
     "tilt_up": "向上摇移", "tilt_down": "向下摇移", "push_in": "向前推进",
@@ -36,6 +37,25 @@ def _composition(frames: list, framing: dict) -> dict:
     return {**framing, "orientation": orientation,
             "summary": f"{orientation}，清晰区域{framing['position']}，中心位于画面宽 {x:.0%}、高 {y:.0%} 处。"
                        f"区域占画面约 {framing['area']:.0%}，景别粗估为{framing['shot_size']}"}
+
+
+def scale_summary(camera: dict) -> str:
+    zoom = camera.get("net_zoom_pct")
+    change = "画面整体尺度有变化"
+    if zoom:
+        change = f"画面整体{'放大' if zoom > 0 else '缩小'}约 {abs(zoom):.1f}%"
+    return change + "，可能来自机位或主体变化"
+
+
+def analysis_summary(analysis: dict, key: str) -> str:
+    """Render old measurements conservatively without rewriting saved analysis."""
+    item = analysis[key]
+    if key == "camera" and item.get("trajectory") in ("push_in", "pull_out"):
+        return scale_summary(item)
+    text = item["summary"]
+    if key == "lighting" and item.get("focus") and item["focus"]["ratio"] > SIMILAR_LIGHT_RATIO:
+        text = text.replace("左右亮度接近，", "")
+    return text
 
 
 def _camera(samples: ShotSamples, features: dict, camera: dict) -> dict:
@@ -65,7 +85,7 @@ def _camera(samples: ShotSamples, features: dict, camera: dict) -> dict:
         method = "motion_summary"
     summary = TRAJECTORIES.get(traj, "轨迹不明确")
     if traj in ("push_in", "pull_out"):
-        summary += f"，估计画面尺度变化 {zoom:+.1f}%"
+        summary = scale_summary({"net_zoom_pct": zoom})
     if camera["motion"] == "static_with_subject_motion":
         summary += "，局部有运动"
     return {"trajectory": traj, "method": method, "motion": camera["motion"], "motion_pairs": pairs,
@@ -80,7 +100,7 @@ def _lighting(grade: dict, light: dict) -> dict:
     if light:
         ratio = light["ratio"]
         side = "左侧较亮" if light["key_side"] == "left" else "右侧较亮"
-        balance = "左右亮度接近" if ratio < 1.35 else side
+        balance = "左右亮度接近" if ratio <= SIMILAR_LIGHT_RATIO else side
         # frame_light only measures shadow ramps on frames with a ratio >= 1.4.
         # A few such frames should not determine the quality of an evenly lit shot.
         quality = aspects.lighting.words(light)["quality"] if ratio >= 1.4 and "transition" in light else None
@@ -165,7 +185,7 @@ def _plain(value: str) -> str:
 def _tracking_markdown(track: dict) -> list[str]:
     points = track.get("samples") or []
     n = track.get("sample_count", len(points))
-    label = SEPARATION.get(track.get("separation"), SEPARATION["unknown"])
+    label = SEPARATION[track["separation"] if reliable_motion(track) else "unknown"]
     lines = ["#### 主体跟踪", "", f"**{label}**　{track.get('summary', '未提供跟踪摘要')}", "",
              f"有效样本 {track.get('valid_samples', 0)}/{n} · "
              f"可靠背景帧对 {track.get('background_pairs', 0)}/{max(n-1, 0)}", ""]
@@ -193,28 +213,29 @@ def _tracking_markdown(track: dict) -> list[str]:
 
 def analysis_markdown(shots: list[dict]) -> list[str]:
     lines = ["", "## 逐镜头分析", "",
-             "景别依据清晰区域的大小估计。运镜描述的是画面整体运动，物体运动和动画也可能产生相似效果。"
-             "光影数值来自画面像素，无法据此确定实际灯位。主色占比已取整，合计可能略有偏差。", ""]
+             "景别按清晰区域粗估，多主体或满屏动画可能失准。运镜描述的是画面整体运动，物体运动和动画也可能产生相似效果。"
+             "光影数值来自画面像素，无法据此确定实际灯位。主色占比已取整。提示词按占比选最多四种不同色名，同名色保留占比最高的色值，完整色值见色条下方。", ""]
     for shot in shots:
         a = shot["analysis"]
-        lines += [f"### 镜头 {shot['id']:03d} · {fmt_time(shot['start'])} – {fmt_time(shot['end'])}", "",
-                  f"画面采样 {len(a['sample_times'])} 帧 · 有效运动跟踪 {a['camera']['motion_pairs']} 对相邻帧", "",
+        lines += [f"### 镜头 {shot['id']:03d} · 首末帧 {shot_span(shot)}", "",
+                  f"运动分析采样 {len(a['sample_times'])} 帧 · 导出关键帧 3 张 · 有效运动跟踪 {a['camera']['motion_pairs']} 对相邻帧", "",
                   "| 项目 | 本地分析 |", "|---|---|"]
         for key, name in (("composition", "构图"), ("camera", "运镜"), ("lighting", "光影"), ("color", "色彩")):
-            lines.append(f"| {name} | {a[key]['summary']} |")
+            lines.append(f"| {name} | {analysis_summary(a, key)} |")
         color = a["color"]
         lines.extend(["", f"![镜头 {shot['id']:03d} 主色占比]({color['swatch']})", "",
                       " · ".join(f"`{c['hex']}` {c['share']:.0%}" for c in color["palette"]), ""])
         if "screen_text" in shot:
             lines += ["#### 文字与主体分割", "",
-                      "PaddleOCR 候选字保留识别分数。SAM 2 按帧独立分割，蒙版中的白色区域为候选主体。", "",
+                      "PaddleOCR 仅说明在哪张采样图检出文字，无法确定准确起止时间。"
+                      "入选同时考虑分数、字框面积、跨帧重复和数量上限。SAM 2 按帧独立分割，白色区域为候选主体。", "",
                       "| 采样 | 画面文字候选 | 主体蒙版与画面占比 |", "|---|---|---|"]
             for role, label in ROLES.items():
                 frame = shot["frames"][role]
                 chosen = {r["text"] for r in shot["screen_text"] if role in r["roles"]}
                 candidates = []
                 for t in frame["ocr"]:
-                    state = "入选" if t["text"] in chosen and t["confidence"] >= .95 else "未达阈值"
+                    state = "已入选 screen_text" if t["text"] in chosen and t["confidence"] >= .95 else "未达阈值"
                     candidates.append(f"{_plain(t['text'])}（{t['confidence']:.1%}，{state}）")
                 texts = "、".join(candidates)
                 seg = frame["segmentation"]
@@ -225,6 +246,8 @@ def analysis_markdown(shots: list[dict]) -> list[str]:
                 lines.append(f"| {label} | {texts or '未检出'} | {mask} |")
             used = "、".join(_plain(t) for t in selected_text(shot))
             lines += ["", "**提示词采用的文字**　" + (used or "无"), ""]
+        if warning := mask_warning(shot):
+            lines += [f"> **主体复核**　{warning}", ""]
         if shot.get("tracking"):
             lines.extend(_tracking_markdown(shot["tracking"]))
         description = shot["description"]
@@ -232,10 +255,11 @@ def analysis_markdown(shots: list[dict]) -> list[str]:
             lines += ["#### 镜头描述", "", "**自动描述为草稿，需复核。** 请对照画面检查动作、材质与主体身份，手动修改会保留。", ""]
         else:
             lines += ["#### 手动描述", ""]
+        origins = field_sources(shot)
         if any(description.values()):
             for key, label in FIELDS.items():
                 if description[key]:
-                    lines.append(f"- **{label}**　{_plain(description[key])}")
+                    lines.append(f"- **{label}**　{_plain(description[key])}（{SOURCE_LABELS[origins[key]]}）")
         else:
             lines.append("尚未填写。可在描述文件中补充主体、场景、动作、材质和风格。")
         lines += ["", "#### 文生视频提示词", "", f"> {_plain(shot['text_to_video_prompt'])}", "",

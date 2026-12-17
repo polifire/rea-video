@@ -10,13 +10,13 @@ from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
 from .media import MediaError
-from .shot_analysis import _plain
+from .shot_analysis import _plain, analysis_summary
 from .shot_descriptions import FIELDS, SOURCE_LABELS, description_source, field_sources, load_descriptions
-from .shot_evidence import ROLES, selected_text
+from .shot_evidence import ROLES, mask_warning, selected_text
 from .shot_frames import publish_files
 from .shot_notes import motion_warning, render_notes
 from .shot_prompts import add_prompts
-from .util import fmt_time, write_json
+from .util import fmt_shot_time as fmt_time, shot_span, write_json
 
 FORMAT = "rea-video/shot-export-v1"
 PROMPTS = {"image_to_video_prompt": "图生视频", "text_to_video_prompt": "文生视频",
@@ -97,6 +97,8 @@ def _copy_assets(shot: dict, root: Path, folder: Path, warnings: list) -> tuple[
                             mask=copy(seg.get("mask"), "masks", "masks/" + role))
     data = shot.get("tracking") or {}
     warning = motion_warning(data)
+    if caution := mask_warning(shot):
+        warning = warning + caution
     if warning:
         warnings.insert(0, warning)
     track = {k: data[k] for k in ("sample_count", "valid_samples", "background_pairs", "camera", "camera_phrase",
@@ -117,6 +119,8 @@ def _copy_assets(shot: dict, root: Path, folder: Path, warnings: list) -> tuple[
 
 def _review(row: dict) -> list[str]:
     lines = [f"**描述来源**　{SOURCE_LABELS[row['description_source']]}", ""]
+    if row["is_auto_draft"]:
+        lines += ["请对照画面复核动作、材质与主体身份。", ""]
     for warning in row["warnings"]:
         lines.extend([f"> **复核提示**　{_plain(warning)}", ""])
     return lines
@@ -166,7 +170,7 @@ def _overview(bundle: dict, notes: bool) -> str:
         links = f"[分析与校对]({row['analysis_file']})"
         if track["plot"]:
             links += f" · [轨迹图]({track['plot']})"
-        lines += [f"## 镜头 {row['id']:03d} · {fmt_time(row['start'])} – {fmt_time(row['end'])}", "",
+        lines += [f"## 镜头 {row['id']:03d} · 首末帧 {shot_span(row)}", "",
                   *_review(row)]
         if track["status"] != "missing":
             lines += ["**主体跟踪**　" + _plain(track["summary"]), ""]
@@ -198,7 +202,7 @@ def _write_shot(shot: dict, root: Path, work: Path) -> dict:
                vision_model=shot.get("vision_model"), is_auto_draft=any(drafts.values()),
                description_sources=sources, field_is_auto_draft=drafts,
                prompts={key: shot[key] for key in PROMPTS}, prompt_files={},
-               analysis={k: shot["analysis"][k]["summary"] for k in DIMENSIONS},
+               analysis={k: analysis_summary(shot["analysis"], k) for k in DIMENSIONS},
                analysis_file=f"{folder.name}/analysis.md", tracking=tracking, warnings=warnings)
     for key, value in row["prompts"].items():
         file = folder / f"{key}.txt"

@@ -7,8 +7,10 @@ import re
 import subprocess
 from bisect import bisect_left
 from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
+from urllib.parse import quote
 
 from PIL import Image
 
@@ -16,7 +18,7 @@ from .media import MediaError, VideoInfo, extract_frames, require_tools, video_i
 from .shot_analysis import analyze_shots, analysis_markdown, save_palette
 from .shot_descriptions import load_descriptions, restore_sources
 from .shot_prompts import add_prompts
-from .util import fmt_time, write_json
+from .util import fmt_shot_time as fmt_time, shot_span, write_json
 
 ROLES = ("start", "middle", "end")
 TRANSITIONS = {"start": "片头", "cut": "硬切", "jump": "跳切", "wipe": "擦除",
@@ -28,23 +30,45 @@ def _timeline(video: Path) -> tuple[dict, list[int], list[float]]:
     # differ with B-frames. Keep integer ticks so seconds never lose provenance.
     cmd = ["ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries",
            "stream=time_base,duration_ts,width,height:frame=pts,duration,pkt_duration",
-           "-of", "json", str(video)]
-    result = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
-    if result.returncode or result.stderr.strip():
-        raise MediaError(f"ffprobe 无法读取视频 {video.name}：{result.stderr.strip()[-400:]}")
-    data = json.loads(result.stdout)
-    if not data.get("streams") or not data.get("frames"):
+           "-of", "compact=p=1:nk=0", str(video)]
+    # Keep just one record at a time. Named fields allow different ffprobe
+    # versions to expose either duration or pkt_duration, with optional side data.
+    pts = []
+    stream, last = {}, {}
+    bad_pts = False
+    with TemporaryFile() as errors:
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errors, text=True,
+                              encoding="utf-8", errors="replace") as proc:
+            for line in proc.stdout:
+                kind, _, fields = line.rstrip().partition("|")
+                if kind not in ("frame", "stream"):
+                    continue
+                row = dict(item.split("=", 1) for item in fields.split("|") if "=" in item)
+                if kind == "stream":
+                    stream = row
+                else:
+                    last = row
+                    try:
+                        pts.append(int(row["pts"]))
+                    except (KeyError, ValueError):
+                        bad_pts = True
+        size = errors.seek(0, 2)
+        errors.seek(max(0, size - 2000))
+        error = errors.read().decode("utf-8", "replace").strip()
+    if proc.returncode or error:
+        raise MediaError(f"ffprobe 无法读取视频 {video.name}：{error[-400:]}")
+    if bad_pts:
+        raise MediaError("视频缺少有效的帧时间戳，无法精确抽帧")
+    if not stream or not pts:
         raise MediaError(f"没有可解码的视频帧：{video.name}")
-    stream, frames = data["streams"][0], data["frames"]
     try:
         base = Fraction(stream["time_base"])
-        pts = [int(frame["pts"]) for frame in frames]
-        last = frames[-1]
+        width, height = int(stream["width"]), int(stream["height"])
         hold = int(last.get("duration") or last.get("pkt_duration") or 0)
         ticks = int(stream.get("duration_ts") or 0)
     except (KeyError, ValueError, ZeroDivisionError, TypeError) as exc:
         raise MediaError("视频缺少有效的帧时间戳或时间基，无法精确抽帧") from exc
-    if base <= 0 or any(b < a for a, b in zip(pts, pts[1:])):
+    if base <= 0 or any(b < a for a, b in pairwise(pts)):
         raise MediaError("视频时间基无效或帧时间戳发生倒退")
     span = pts[-1] - pts[0]
     if ticks <= span:
@@ -52,7 +76,7 @@ def _timeline(video: Path) -> tuple[dict, list[int], list[float]]:
             raise MediaError("无法确定视频最后一帧的结束时间")
         ticks = span + hold
     times = [float((p - pts[0]) * base) for p in pts]
-    source = {"filename": video.name, "width": stream["width"], "height": stream["height"],
+    source = {"filename": video.name, "width": width, "height": height,
               "duration": float(ticks * base), "frame_count": len(pts),
               "time_base": str(base), "first_pts": pts[0]}
     return source, pts, times
@@ -127,23 +151,52 @@ def _detect(video: Path, info: VideoInfo, duration: float, pts: list[int], times
     return shots
 
 
-def _markdown(source: dict, shots: list[dict], mode: str) -> str:
-    method = "rea-video 本地自动切镜，转场类型为算法判断，可用 --ranges 手动修正。" if mode == "auto" else "采用手动指定的镜头区间。"
+def _range_hint(folder: Path, duration: float) -> str:
+    # Only link real, usable intervals in the report tree, never external paths.
+    root = folder.resolve()
+    for sub in ("", "手动", "manual"):
+        parent = root / sub
+        if not parent.is_dir() or parent.resolve() != parent:
+            continue
+        for path in sorted(parent.glob("*.json")):
+            if not re.search(r"区间|手动|切点|切镜|ranges?|manual|cuts?", path.stem, re.I):
+                continue
+            try:
+                if not path.is_file() or path.resolve() != path:
+                    continue
+                _ranges(path, duration)
+            except (MediaError, OSError):
+                continue
+            rel = path.relative_to(root).as_posix()
+            return f"可复核[手动区间文件]({quote(rel)})，确认对应本片后用 `--ranges` 指定该文件重新抽帧。"
+    return "可将 `ranges.json` 放在报告目录或 `手动/` 子目录，使用 `--ranges` 手动覆盖。"
+
+
+def _markdown(source: dict, shots: list[dict], mode: str, folder: Path) -> str:
+    method = "采用手动指定的镜头区间，已跳过自动切镜。"
     if mode == "auto":
-        review = [fmt_time(s["start"]) for s in shots[1:] if s["transition_in"] != "cut"]
+        method = "rea-video 本地自动切镜。" + _range_hint(folder, source["duration"])
+        review = [f"{fmt_time(s['start'])}（{TRANSITIONS.get(s['transition_in'], s['transition_in'])}）"
+                  for s in shots[1:] if s["transition_in"] != "cut"]
         if review:
-            method += "\n\n> **非硬切边界待复核**　" + "、".join(review) + "。连续动作可能被误切，可用 `--ranges` 合并或调整区间。"
+            method += ("\n\n> **非硬切边界待复核**　" + "、".join(review)
+                       + "。转场类型为算法判断，可对照切点附近帧并用手动 `--ranges` 区间覆盖。")
+    short = [f"{s['id']:03d}" for s in shots if s["end"] - s["start"] < .5]
+    if mode == "auto" or short:
+        label = "短镜头 " + "、".join(short) + "。" if short else ""
+        method += ("\n\n> " + label + "请对照相邻缩略图检查手动描述是否跨切点，尤其注意误切和短镜头。")
     lines = ["# 镜头分析", "", f"{source['filename']} · {source['width']} × {source['height']} · "
              f"{fmt_time(source['duration'])} · {len(shots)} 个镜头", "",
              method, "",
-             "时间从首帧算起（分:秒.毫秒），区间含起点、不含终点。尾图为区间最后一帧。图下标注实际显示时间，点击缩略图查看原尺寸。",
-             "", "| 镜头 / 区间 | 开头 | 中间 | 结尾 |", "|---|:---:|:---:|:---:|"]
+             "区间含起点不含终点，尾图为区间内最后一帧。首末帧时间从视频首帧算起，向下取到毫秒。区间边界以 `shots.json` 为准。点击缩略图查看原尺寸。",
+             "", "| 镜头 / 区间 / 首末帧时间 | 开头 | 中间 | 结尾 |", "|---|:---:|:---:|:---:|"]
     for shot in shots:
         label = f"**{shot['id']:03d}**"
         if mode == "auto":
             kind = shot["transition_in"]
             label += f" · {TRANSITIONS.get(kind, kind)}"
-        cells = [f"{label}<br>[{fmt_time(shot['start'])}, {fmt_time(shot['end'])})<br>"
+        cells = [f"{label}<br>区间 [{fmt_time(shot['start'])}, {fmt_time(shot['end'])})<br>"
+                 f"首末帧 {shot_span(shot)}<br>"
                  f"帧 {shot['start_frame']}–{shot['end_frame'] - 1}"]
         for frame in shot["frames"].values():
             time = fmt_time(frame["timestamp"])
@@ -156,6 +209,8 @@ def _markdown(source: dict, shots: list[dict], mode: str) -> str:
 def _write_reports(work: Path, report: dict, folder: Path, descriptions: Path | None,
                    vision_images: Path | None = None, enhance: bool = False, timeline=None,
                    notes: bool = False) -> None:
+    if descriptions is not None and descriptions.resolve() == (folder / "descriptions.json").resolve():
+        raise MediaError("默认 descriptions.json 会自动读取，请省略 --descriptions 或另选只读覆盖文件")
     if timeline is not None:
         restore_sources(report, folder)
     if vision_images is None:
@@ -174,7 +229,7 @@ def _write_reports(work: Path, report: dict, folder: Path, descriptions: Path | 
     else:
         report.pop("description_input", None)
     add_prompts(report)
-    markdown = _markdown(report["source"], report["shots"], report["mode"])
+    markdown = _markdown(report["source"], report["shots"], report["mode"], folder)
     if template is not None:
         write_json(work / "descriptions.json", template)
     write_json(work / "shots.json", report)

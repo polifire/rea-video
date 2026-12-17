@@ -60,7 +60,7 @@ class ShotFramesTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         data = json.loads((out / "shots.json").read_text(encoding="utf-8"))
         md = (out / "shots.md").read_text(encoding="utf-8")
-        self.assertEqual(data["prompt_template"], "local-zh-v2")
+        self.assertEqual(data["prompt_template"], "local-zh-v3")
         for heading in ("手动描述", "文生视频提示词", "图生视频提示词"):
             self.assertEqual(md.count("#### " + heading), len(data["shots"]))
         for shot in data["shots"]:
@@ -369,6 +369,20 @@ class ShotFramesTest(unittest.TestCase):
                 for key in ("text_to_video_prompt", "image_to_video_prompt"):
                     self.assertIn("人工动作", shot[key])
 
+    def test_uniform_drafts_exclude_model_diagnostics(self):
+        from rea_video.shot_frames import refresh_prompts
+        out, _ = self.run_export()
+        desc = out / "descriptions.json"
+        desc.write_text(json.dumps({"shots": [{"id": 1, "scene": "人工场景", "action": "人工动作"}]}),
+                        encoding="utf-8")
+        prediction = dict(subject="主体", scene="无可靠分割主体", action="三帧画面完全一致",
+                          material="无纹理", style="纯色")
+        with patch("rea_video.shot_vision._infer", side_effect=lambda *args: prediction.copy()):
+            refresh_prompts(out / "shots.json", auto_describe=True)
+        first, second = json.loads(desc.read_bytes())["shots"]
+        self.assertEqual((first["scene"], first["action"]), ("人工场景", "人工动作"))
+        self.assertEqual((second["scene"], second["action"]), ("单一色面，无独立前景", "保持静止"))
+
     def test_local_vision_failed_response_keeps_reports(self):
         from rea_video.shot_frames import refresh_prompts
         from rea_video.media import MediaError
@@ -401,6 +415,7 @@ class ShotFramesTest(unittest.TestCase):
         report = out / "shots.json"
         desc = out / "descriptions.json"
         data = json.loads(desc.read_bytes())
+        before = [s["analysis"] for s in json.loads(report.read_bytes())["shots"]]
         data["shots"][0]["subject"] = "人工主体"
         desc.write_text(json.dumps(data), encoding="utf-8")
 
@@ -409,16 +424,32 @@ class ShotFramesTest(unittest.TestCase):
                 return [[{"text": "招牌", "confidence": .99, "box": [[1, 1], [25, 1], [25, 5], [1, 5]]},
                          {"text": "误读", "confidence": .74, "box": [[0, 0], [40, 0], [40, 25], [0, 25]]}]
                         for _ in jobs]
+            # The initial silhouette is usable only when a real foreground survives tracking.
+            mask = Image.new("L", (400, 240))
+            mask.paste(255, (100, 84, 300, 204))
+            if mode == "track":
+                for job in jobs:
+                    for i in range(job["count"]):
+                        mask.save(Path(job["output"]) / f"{i:04d}.png")
+                return [dict(device="cpu") for _ in jobs]
             for job in jobs:
-                Image.new("L", (400, 240)).save(job["output"])
+                mask.save(job["output"])
             return [dict(status="ok", center=[.5, .6], coverage=.25, score=.9) for _ in jobs]
 
-        with patch("rea_video.shot_evidence._batch", side_effect=batch) as worker, \
+        with patch("rea_video.shot_tracking.background_transform", return_value=(np.eye(2, 3), 30)), \
+                patch("rea_video.shot_evidence._batch", side_effect=batch) as worker, \
                 patch("rea_video.shot_vision._infer", return_value={k: v for k, v in FIELDS.items()}) as model:
             refresh_prompts(report, enhance=True)
-            self.assertEqual(worker.call_count, 2)
+            self.assertEqual([call.args[0] for call in worker.call_args_list], ["ocr", "sam2", "track"])
             self.assertEqual(model.call_count, 2)
+            self.assertEqual(before, [s["analysis"] for s in json.loads(report.read_bytes())["shots"]])
+            self.assertIn("SAM 2 跟踪", model.call_args.args[2])
+            self.assertIn("结尾独立分割", model.call_args.args[2])
             self.assertIn("招牌", model.call_args.args[2])
+            self.assertNotIn("误读", model.call_args.args[2])
+            md = report.with_suffix(".md").read_text(encoding="utf-8")
+            for expected in ("已入选 screen_text", "未达阈值", "无法确定准确起止", "人工填写或修改", "自动模型草稿"):
+                self.assertIn(expected, md)
             self.assertIn("25%", model.call_args.args[2])
             shot = json.loads(report.read_bytes())["shots"][0]
             self.assertEqual(shot["description"]["subject"], "人工主体")
@@ -432,7 +463,7 @@ class ShotFramesTest(unittest.TestCase):
             updated["shots"][1]["text_override"] = ""
             desc.write_text(json.dumps(updated), encoding="utf-8")
             refresh_prompts(report)
-            self.assertEqual(worker.call_count, 2)
+            self.assertEqual([call.args[0] for call in worker.call_args_list], ["ocr", "sam2", "track"])
             self.assertEqual(model.call_count, 2)
             first, second = json.loads(report.read_bytes())["shots"]
             for key in ("image_to_video_prompt", "text_to_video_prompt"):
@@ -569,6 +600,22 @@ class TrackingTest(unittest.TestCase):
                 refresh_prompts(report, enhance=True)
         self.assertEqual(before, {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()})
 
+    def test_partial_track_cache_falls_back_without_duplicate_samples(self):
+        from rea_video.shot_tracking import _saved_samples
+        folder, report = self._report()
+        shot = json.loads(report.read_bytes())["shots"][0]
+        prior = [dict(shot["frames"][k]) for k in ("start", "middle", "end")]
+        shot["tracking"] = {"samples": prior}
+        work = self.root / "新结果"
+        rel = Path("tracks/shot_001/frames")
+        (work / rel).mkdir(parents=True)
+        (folder / rel).mkdir(parents=True)
+        shutil.copyfile(folder / prior[0]["image"], folder / rel / "0000.jpg")
+        rows, origin = _saved_samples(shot, folder, work / rel, work)
+        self.assertEqual(origin, "keyframes")
+        self.assertEqual([row["frame_index"] for row in rows], [0, 5, 9])
+        self.assertEqual(len(list((work / rel).glob("*.jpg"))), 3)
+
     def test_refresh_tracks_cleanup_and_old_report(self):
         from rea_video.shot_frames import refresh_prompts
         from rea_video.shot_descriptions import FIELDS
@@ -578,7 +625,8 @@ class TrackingTest(unittest.TestCase):
         keep = folder / "tracks" / "shot_001" / "笔记.txt"
         keep.parent.mkdir(parents=True)
         keep.write_text("keep")
-        stale = [keep.parent / "0099.png", folder / "masks" / "shot_009_end.png"]
+        stale = [keep.parent / "0099.png", keep.parent / "frames" / "0099.jpg",
+                 folder / "tracks/shot_009/trajectory.png", folder / "masks" / "shot_009_end.png"]
         for path in stale:
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(b"old")
@@ -1009,6 +1057,161 @@ class ShotOutputTest(unittest.TestCase):
         for path in self.package.rglob("*"):
             if path.suffix in (".md", ".json", ".txt"):
                 self.assertNotIn("Private", path.read_text(encoding="utf-8"))
+
+    def test_invalid_ranges_and_bom_preserve_existing_report(self):
+        from rea_video.media import MediaError
+        from rea_video.shot_frames import _ranges
+        path = self.root / "手动 区间.json"
+        path.write_text('[{"start":0,"end":1}]', encoding="utf-8-sig")
+        self.assertEqual(_ranges(path, 2), [(0, 1)])
+        video = self.root / "测试 片.mp4"
+        make_two_shots(video)
+        before = self.tree(self.src)
+        for raw, message in (("not JSON", "无法解析镜头区间 JSON"), ('[{"end":1}]', "需要 start 和 end"),
+                             ('[{"start":0}]', "需要 start 和 end"), ('[{"start":"0","end":1}]', "有限数字"),
+                             ('[{"start":0,"end":null}]', "有限数字")):
+            with self.subTest(raw=raw):
+                path.write_text(raw, encoding="utf-8-sig")
+                with self.assertRaisesRegex(MediaError, message):
+                    _ranges(path, 2)
+                result = self.cli("shot-frames", video, "--ranges", path, "-o", self.src, code=2, offline=False)
+                self.assertIn(message, result)
+                self.assertEqual(before, self.tree(self.src))
+
+    def test_range_entry_cut_warning_and_last_displayed_time(self):
+        from rea_video.shot_frames import refresh_prompts
+        from rea_video.util import fmt_shot_time
+        self.assertEqual(fmt_shot_time(59.9999), "00:59.999")
+        self.assertEqual(fmt_shot_time(1.001), "00:01.001")
+        path = self.src / "手动" / "镜头 区间.json"
+        path.parent.mkdir()
+        path.write_text('[{"start":0,"end":2}]', encoding="utf-8-sig")
+        self.data["shots"][1]["transition_in"] = "wipe"
+        self.data["shots"][1]["frames"]["end"]["timestamp"] = 1.9999
+        self.report.write_text(json.dumps(self.data), encoding="utf-8")
+        refresh_prompts(self.report)
+        md = self.report.with_suffix(".md").read_text(encoding="utf-8")
+        self.check_links(self.src)
+        self.assertIn("手动/镜头 区间.json", unquote(md))
+        self.assertEqual(md.count("首末帧 00:01.000 – 00:01.999"), 2)
+        for expected in ("擦除", "转场类型为算法判断", "--ranges", "手动描述是否跨切点",
+                         "尾图为区间内最后一帧", "运动分析采样", "导出关键帧 3 张"):
+            self.assertIn(expected, md)
+        self.assertEqual(json.loads(self.report.read_bytes())["shots"][1]["end"], 2)
+        path.write_text("{}", encoding="utf-8")
+        refresh_prompts(self.report)
+        self.assertNotIn("[手动区间文件]", self.report.with_suffix(".md").read_text(encoding="utf-8"))
+        video = self.root / "短镜头.mp4"
+        make_two_shots(video)
+        path.write_text('[{"start":0,"end":0.2}]', encoding="utf-8")
+        self.cli("shot-frames", video, "--ranges", path, "-o", self.package, offline=False)
+        self.assertIn("短镜头 001", (self.package / "shots.md").read_text(encoding="utf-8"))
+
+    def test_partial_fields_override_and_conflicting_path(self):
+        from rea_video.shot_frames import refresh_prompts
+        from rea_video.media import MediaError
+        path = self.src / "descriptions.json"
+        line = '“纸|船” / [蓝] <&> *浪* `A` \\'
+        path.write_text(json.dumps({"shots": [{"id": 1, "subject": line, "style": "", "scene": "  "}]}),
+                        encoding="utf-8-sig")
+        refresh_prompts(self.report)
+        shot = json.loads(self.report.read_bytes())["shots"][0]
+        self.assertEqual(shot["description"]["subject"], line)
+        self.assertEqual(shot["description_sources"]["subject"], "manual")
+        for key in ("scene", "action", "material", "style"):
+            self.assertEqual(shot["description"][key], "")
+        self.assertIn(line, shot["image_to_video_prompt"])
+        self.assertIn(r"“纸\|船” / \[蓝\] &lt;&amp;&gt;", self.report.with_suffix(".md").read_text(encoding="utf-8"))
+        before = self.tree(self.src)
+        for opts in ({}, {"auto_describe": True}, {"enhance": True}):
+            with self.subTest(flags=opts), self.assertRaisesRegex(MediaError, "省略 --descriptions"):
+                refresh_prompts(self.report, path, **opts)
+            self.assertEqual(before, self.tree(self.src))
+
+    def test_text_override_null_replace_disable(self):
+        from rea_video.shot_frames import refresh_prompts
+        from rea_video.shot_evidence import guidance
+        from rea_video.shot_export import export_package
+        shot = self.data["shots"][0]
+        auto = "港口"
+        manual = "“码头”|A&B[01]"
+        shot["screen_text"] = [{"text": auto, "roles": ["middle", "end"]}]
+        for f in shot["frames"].values():
+            f.update(ocr=[], segmentation={"status": "uniform"})
+        self.report.write_text(json.dumps(self.data), encoding="utf-8")
+        for value, used in ((manual, manual), ("", ""), (None, auto)):
+            with self.subTest(value=value):
+                (self.src / "descriptions.json").write_text(json.dumps(
+                    {"shots": [{"id": 1, "text_override": value}]}), encoding="utf-8")
+                refresh_prompts(self.report)
+                cur = json.loads(self.report.read_bytes())["shots"][0]
+                self.assertEqual(cur["screen_text"], shot["screen_text"])
+                export_package(self.report, self.package)
+                row = json.loads((self.package / "prompts.json").read_bytes())["shots"][0]
+                self.assertEqual(row["screen_text"], [used] if used else [])
+                for text in (guidance(cur), cur["image_to_video_prompt"], cur["text_to_video_prompt"]):
+                    self.assertEqual(auto in text, value is None)
+                    self.assertEqual(manual in text, value == manual)
+                if value is None:
+                    self.assertIn("中间、结尾保留画面文字", cur["image_to_video_prompt"])
+
+    def test_unreliable_masks_and_zoom_never_become_motion_instructions(self):
+        from rea_video.shot_frames import refresh_prompts
+        from rea_video.shot_export import export_package
+        from rea_video.shot_prompts import _tracked_motion
+        shot = self.data["shots"][0]
+        shot["frames"]["start"]["segmentation"] = dict(status="ok", score=.99, coverage=.62, center=[.2, .3])
+        camera = shot["analysis"]["camera"]
+        camera.update(trajectory="pull_out", net_zoom_pct=-22.2, summary="向后拉远")
+        shot["analysis"]["composition"].update(subject="focus", area=.66, center_x=.5, center_y=.5)
+        for status in ("partial", "uniform", "no_seed", "ok", "missing"):
+            with self.subTest(status=status):
+                shot["tracking"] = dict(status=status, separation="unknown", summary="待复核", samples=[])
+                if status == "missing":
+                    del shot["tracking"]
+                self.report.write_text(json.dumps(self.data), encoding="utf-8")
+                refresh_prompts(self.report)
+                cur = json.loads(self.report.read_bytes())["shots"][0]
+                self.assertEqual(cur["analysis"], shot["analysis"])
+                for key in ("text_to_video_prompt", "image_to_video_prompt"):
+                    self.assertIn("画面整体缩小约 22.2%", cur[key])
+                    self.assertNotIn("向后拉远", cur[key])
+                    if status != "missing":
+                        self.assertNotRegex(cur[key], "重心位于|62%|66%")
+                self.assertNotIn("反向推进", cur["negative_prompt"])
+                self.assertNotIn("向后拉远", self.report.with_suffix(".md").read_text(encoding="utf-8"))
+                if status == "partial":
+                    export_package(self.report, self.package)
+                    for p in (self.report.with_suffix(".md"), self.package / "prompts.md",
+                              self.package / "shot_001/analysis.md", self.package / "prompts.json"):
+                        self.assertIn("主体蒙版可能不是同一物体", p.read_text(encoding="utf-8"))
+        for kind in ("camera", "both"):
+            self.assertIn("向后拉远", _tracked_motion(camera, dict(status="ok", separation=kind))[0])
+
+    def test_disagreement_between_frame_mask_and_track(self):
+        from rea_video.shot_evidence import mask_warning, prompt_details, guidance
+        shot = self.data["shots"][0]
+        f = shot["frames"]["start"]
+        f["segmentation"] = dict(status="ok", coverage=.25, score=.9, center=[.8, .7])
+        sample = dict(frame_index=f["frame_index"], status="ok", coverage=.25, center=[.1, .2])
+        shot["tracking"] = dict(status="ok", separation="camera", samples=[sample], valid_samples=1)
+        self.assertIn("可能不是同一物体", mask_warning(shot))
+        self.assertIn("可能不是同一物体", guidance(shot))
+        self.assertEqual(prompt_details(shot)[0], "")
+
+    def test_light_ratio_and_same_colour_names(self):
+        from rea_video.shot_analysis import _lighting
+        from rea_video.shot_prompts import _light, _grade
+        for ratio, expected in ((1.1, "左右亮度接近"), (1.23, "右侧较亮"), (1.35, "右侧较亮")):
+            light = _lighting(dict(mean_l=50, bright_share=0, dark_share=0),
+                              dict(ratio=ratio, key_side="right", top_bottom=1, frames=3))
+            self.assertEqual(light["focus"]["balance"], expected)
+            self.assertEqual("均衡" in _light(light), ratio <= 1.1)
+        color = dict(tone="偏暖", saturation=.5, contrast=.22, palette=[
+            dict(hex="#ee0000", share=.1), dict(hex="#ff0000", share=.8), dict(hex="#0000ff", share=.1)])
+        self.assertNotIn("#ee0000", _grade(color))
+        self.assertIn("#ff0000", _grade(color))
+        self.assertEqual(len(color["palette"]), 3)
 
     def test_release_failures_preserve_previous_report(self):
         from rea_video.media import MediaError

@@ -272,6 +272,19 @@ def fmt_time(seconds: float) -> str:
     return f"{m:02d}:{ms / 1000:06.3f}"
 
 
+def fmt_shot_time(seconds: float) -> str:
+    """Truncate display only. Preserve the original half-open interval and PTS."""
+    from decimal import Decimal
+    ms = int(Decimal(str(max(0, seconds))) * 1000)
+    minutes, rest = divmod(ms, 60_000)
+    return f"{minutes:02d}:{rest // 1000:02d}.{rest % 1000:03d}"
+
+
+def shot_span(shot: dict) -> str:
+    frames = shot["frames"]
+    return f"{fmt_shot_time(frames['start']['timestamp'])} – {fmt_shot_time(frames['end']['timestamp'])}"
+
+
 def clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 

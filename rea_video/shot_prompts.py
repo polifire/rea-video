@@ -6,9 +6,10 @@ import math
 import re
 
 from .media import MediaError
-from .shot_evidence import prompt_details
+from .shot_analysis import SIMILAR_LIGHT_RATIO, scale_summary
+from .shot_evidence import mask_warning, prompt_details, reliable_motion
 
-TEMPLATE = "local-zh-v2"
+TEMPLATE = "local-zh-v3"
 MOVES = {
     "static": "保持机位稳定，让变化发生在画框内",
     "push_in": "向前推进，逐渐放大主体细节，让周边景物自然出画",
@@ -43,7 +44,7 @@ def _color_name(value: str) -> str:
     return f"{prefix}{hue}色"
 
 
-def _framing(c: dict, trajectory: str | None) -> str:
+def _framing(c: dict, uncertain: bool) -> str:
     if not c.get("subject"):
         return ""
     x, y, area = c["center_x"], c["center_y"], c["area"]
@@ -51,12 +52,16 @@ def _framing(c: dict, trajectory: str | None) -> str:
     vertical = "偏上" if y < 0.43 else "偏下" if y > 0.57 else ""
     size = ""
     if c.get("shot_size"):
-        size = f"从{c['shot_size']}起幅，" if trajectory == "pull_out" else f"{c['shot_size']}构图，"
+        size = f"景别粗估为{c['shot_size']}，"
+    if uncertain:
+        return size.rstrip("，")
     return f"{size}视觉重心{horizontal}{vertical}，清晰区域约占画面 {area:.0%}"
 
 
-def _motion(camera: dict) -> str:
+def _motion(camera: dict, *, reliable: bool = False) -> str:
     traj = camera.get("trajectory")
+    if not reliable and traj in ("push_in", "pull_out"):
+        return scale_summary(camera)
     move = MOVES.get(traj, "")
     if camera.get("motion") == "smooth_move" and traj in ("push_in", "pull_out", "pan_right", "pan_left"):
         move = "平稳" + move
@@ -69,14 +74,15 @@ def _motion(camera: dict) -> str:
 def _tracked_motion(camera: dict, track: dict) -> tuple[str, str | None]:
     """Return a movement instruction and a consistent trajectory for the negative prompt."""
     kind = track.get("separation")
-    if track.get("status", "ok") != "ok" or kind not in ("camera", "subject", "both", "static"):
-        return _motion(camera), camera.get("trajectory")
+    if not reliable_motion(track):
+        traj = camera.get("trajectory")
+        return _motion(camera), None if traj in ("push_in", "pull_out") else traj
     if kind == "static":
         return "机位保持稳定，保持主体位置与画面占比", "static"
     subject = track.get("subject_phrase", "").replace("主体相对背景", "主体", 1)
     if kind == "subject":
         return f"机位稳定，{subject}", "static"
-    move = _motion(camera) or track.get("camera_phrase", "")
+    move = _motion(camera, reliable=True) or track.get("camera_phrase", "")
     if kind == "both":
         move = "，".join(filter(None, (move, track.get("subject_phrase"))))
     return move, camera.get("trajectory")
@@ -87,8 +93,13 @@ def _light(light: dict) -> str:
     parts = ["整体明亮" if brightness >= 60 else "保留低调暗部层次" if brightness < 35 else "保持中间调层次"]
     focus = light.get("focus")
     if focus:
-        parts.append({"左侧较亮": "左侧亮、右侧暗", "右侧较亮": "右侧亮、左侧暗",
-                      "左右亮度接近": "左右亮度均衡"}[focus["balance"]])
+        if focus["ratio"] <= SIMILAR_LIGHT_RATIO:
+            parts.append("左右亮度均衡")
+        elif focus["balance"] in ("左侧较亮", "右侧较亮"):
+            if focus["ratio"] < 1.35:
+                parts.append(focus["balance"])
+            else:
+                parts.append("左侧亮、右侧暗" if focus["balance"] == "左侧较亮" else "右侧亮、左侧暗")
         if focus["top_bottom"] > 1.35:
             parts.append("画面上部比下部更亮")
         elif focus["top_bottom"] < 0.85:
@@ -156,7 +167,7 @@ def _compose(source: dict, shot: dict) -> tuple[str, str, str, str]:
         image = opening + f"以首帧为准，保持满幅{solid}（{value}）静止不变，直至尾帧。"
         return "solid_color", prompt, image, "渐变、暗角、阴影、噪点、亮度闪烁、镜头移动、文字、图形、水印"
     movement, trajectory = _tracked_motion(cam, shot.get("tracking", {}))
-    framing = silhouette or _framing(c, trajectory)
+    framing = silhouette or _framing(c, bool(mask_warning(shot)))
     lighting = _light(light) if not solid else "保持画面亮度均匀"
     grade = _grade(color)
     # Text-to-video must stand alone. Frame alignment belongs only to image-to-video.

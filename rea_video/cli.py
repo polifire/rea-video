@@ -338,6 +338,8 @@ def cmd_shot_prompts(args) -> int:
     print(U(f"已更新 {count} 个镜头的本地提示词", f"Updated local prompts for {count} shot(s)"))
     print(args.report)
     print(args.report.with_suffix(".md"))
+    print(U("遇到误切或短镜头，请对照缩略图检查手动描述是否跨切点。",
+            "For short shots or false cuts, check descriptions against adjacent thumbnails."))
     if args.notes:
         print(args.report.parent / "notes.md")
     print(args.descriptions if args.descriptions and not (args.auto_describe or args.enhance)
