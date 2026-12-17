@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a Windows desktop window with startup diagnostics, local file and public link input, automatic selection of available local models and a combined Chinese prompt text file.
+
 - Distinguish the exclusive cut boundary from the last visible frame. Show millisecond timestamps, local range files and review reminders for short shots and inferred transitions.
 - Stream ffprobe frame metadata and preserve integer PTS, frame counts and alignment checks. Fall back to the three keyframes if any cached tracking image is missing.
 - Use `local-zh-v3` for new and refreshed prompts. Describe apparent scale changes conservatively when motion cannot be separated. Flag mask disagreements, clarify lighting and colour summaries, and show which descriptions still need review.

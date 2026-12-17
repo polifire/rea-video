@@ -1,12 +1,27 @@
-# rea-video · Offline shot prompts
+# rea-video · Video to shot prompts
 
-Turn a local video into an editable, shot-by-shot set of reference frames, image-to-video prompts and text-to-video prompts.
+Paste a supported video link or choose a local clip in the Windows app. Get a text file with image-to-video, text-to-video and negative prompts for each shot, plus reference frames and editable reports.
 
-[中文说明](i18n/README_zh.md) · [完整使用流程 (Chinese workflow)](docs/workflow.md) · [Worked example](examples/README.md) · [Local models](docs/local-models.md) · [Release notes](docs/releases/v0.1.0.md)
+[中文窗口使用说明](使用说明.md) · [中文 README](i18n/README_zh.md) · [完整使用流程 (Chinese workflow)](docs/workflow.md) · [Worked example](examples/README.md) · [Local models](docs/local-models.md) · [Changelog](CHANGELOG.md)
 
-This v0.1.0 fork builds on [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video). The `shot-*` workflow runs locally. Automatic cuts, frame extraction, measurement, editing, packaging, batch processing and study notes work without model weights, accounts or API keys. The CLI has English help. Shot reports and prompt templates are in Chinese.
+This fork builds on [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video). The `shot-*` workflow runs locally. Automatic cuts, frame extraction, measurement, editing, packaging, batch processing and study notes work without model weights, accounts or API keys. The CLI has English help. The desktop UI, reports and prompts are in Chinese.
 
-## Try it with a generated clip
+## Windows desktop app
+
+Use the current **main** branch for the app. The older v0.1.0 archive only includes the CLI. Install Python with Tcl/Tk (3.12 recommended) and put FFmpeg and ffprobe on PATH. Open PowerShell in the folder containing `pyproject.toml` for this one-time setup.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install ".[desktop]"
+```
+
+1. Double-click `.venv\Scripts\rea-video-desktop.exe`. You can put a shortcut on your desktop.
+2. Paste one video URL or path, or click **选择文件** to choose a file. Press **Enter** or click **生成提示词**. You can submit while the startup checks run.
+3. The app opens `提示词.txt` when it finishes. Click **打开输出目录** to see the reference frames under `逐镜头` and the editable report under `分析报告`. Each run gets a new folder under `%USERPROFILE%\rea-video\输出` by default.
+
+Local files work offline. For links, yt-dlp fetches a temporary copy of a supported public video you have permission to use. Site restrictions and expired links can prevent downloads. Analysis stays on your computer. The app uses available local models and falls back to measurements and templates when Qwen3-VL is missing. [See the Windows guide in Chinese](使用说明.md) for modes and troubleshooting.
+
+## Try the CLI with a generated clip
 
 Download this fork's source or unpack its release archive. Open a terminal in the folder containing `pyproject.toml`. Use Python **3.10+** and put **ffmpeg** and **ffprobe** on PATH. The first installation uses the Python package index. Once installed, all the steps below work offline.
 

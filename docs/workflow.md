@@ -1,5 +1,9 @@
 # 完整使用流程
 
+**只想生成提示词文件？** 请先看 [Windows 窗口使用说明](../使用说明.md)。安装后双击 `rea-video-desktop.exe`，粘贴链接或选择文件，按回车。环境自检和自动切镜在窗口中完成。结果目录里的 `提示词.txt` 可以直接阅读，`逐镜头` 包含成品和参考图。
+
+**接着校对窗口输出**时，从下文第 3 步开始，将示例中的 `.\输出\示例` 换成该次任务的 `分析报告` 文件夹路径。第 4 步会新建导出包，保留窗口原来生成的汇总文本。重新指定切点仍需从原视频开始。
+
 本文按顺序说明从准备环境到导出逐镜头成品包的完整操作。命令以 Windows PowerShell 为例，Linux / macOS 将 `.\.venv\Scripts\python.exe` 换成 `.venv/bin/python`、路径分隔符换成 `/` 即可。中文说明另见 [README](../i18n/README_zh.md)，字段和降级规则见 [shot-frames.md](shot-frames.md)，可选模型安装见 [local-models.md](local-models.md)。
 
 ## 0. 准备环境（一次）

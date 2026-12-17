@@ -81,6 +81,54 @@ class ShotFramesTest(unittest.TestCase):
         self.assertEqual([s["transition_in"] for s in data["shots"]], ["start", "cut"])
         self.assertIn("硬切", (out / "shots.md").read_text(encoding="utf-8"))
 
+    def test_desktop_input_and_mode(self):
+        from rea_video.desktop_job import source, mode
+        self.assertEqual(source(f'"{self.video}"'), self.video.resolve())
+        url = "https://example.invalid/v?id=23&key=a"
+        self.assertEqual(source(f"复制此分享文字 {url}，查看视频"), url)
+        for invalid in ("", "ftp://example.invalid/path", "https://me:secret@host/v", f"{url} {url}"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                source(invalid)
+        self.assertEqual(mode({}), "基础分析")
+        self.assertEqual(mode(dict(vision=True, ocr=True)), "视觉描述")
+        self.assertEqual(mode(dict(vision=True, ocr=True, sam=True)), "完整增强")
+
+    def test_desktop_prompt_file_and_no_overwrite(self):
+        from rea_video.desktop_job import generate
+        out = self.root / "窗口 成品"
+        with redirect_stdout(io.StringIO()):
+            first = generate(str(self.video), out, {})
+            file = Path(first["file"])
+            self.assertEqual(first["count"], 2)
+            text = file.read_text(encoding="utf-8-sig")
+            for kind in ("图生视频", "文生视频", "负面提示词"):
+                self.assertEqual(text.count(f"【{kind}】"), 2)
+            self.assertTrue((file.parent / "逐镜头" / "prompts.md").is_file())
+            self.assertTrue((file.parent / "分析报告" / "shots.json").is_file())
+            file.write_text("人工修改", encoding="utf-8")
+            other = generate(str(self.video), out, {})
+            self.assertNotEqual(other["file"], first["file"])
+            self.assertEqual(file.read_text(encoding="utf-8"), "人工修改")
+
+    def test_desktop_link_cleanup_and_privacy(self):
+        from rea_video.desktop_job import generate
+        out = self.root / "链接 成品"
+        url = "https://example.invalid/video?token=private-test"
+
+        def fetch(link, work):
+            self.assertEqual(link, url)
+            return Path(shutil.copy(self.video, work / "video.mp4"))
+
+        with redirect_stdout(io.StringIO()), patch("rea_video.desktop_job.download", side_effect=fetch):
+            row = generate(url, out, {"links": True})
+        self.assertTrue(Path(row["file"]).is_file())
+        self.assertFalse(list(out.rglob("*.mp4")))
+        self.assertFalse(any(b"private-test" in p.read_bytes() for p in out.rglob("*") if p.is_file()))
+        with redirect_stdout(io.StringIO()), patch("rea_video.desktop_job.download", side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                generate(url, out, {"links": True})
+        self.assertEqual(list(out.iterdir()), [Path(row["file"]).parent])
+
     def test_manual_two_shots(self):
         _, data = self.check_two_shots([{"start": 0, "end": 1}, {"start": 1, "end": 2}])
         self.assertEqual(data["mode"], "manual")

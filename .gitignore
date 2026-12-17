@@ -15,6 +15,10 @@ venv/
 .coverage
 htmlcov/
 输出/
+*.lnk
+提示词.txt
+逐镜头/
+分析报告/
 /models/
 /local-ai/
 /envs/

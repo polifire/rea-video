@@ -1,21 +1,21 @@
-# rea-video · 离线逐镜头提示词
+# rea-video · 视频转逐镜头提示词
 
-把本地视频拆成镜头，逐镜校对画面描述，再导出参考帧、图生视频和文生视频提示词。
+**双击打开窗口 → 粘贴视频链接或选择本地文件 → 按回车 → 自动打开 `提示词.txt`。** 每个镜头都有图生视频、文生视频和负面提示词，并配有首、中、尾参考帧。
 
-[English](../README.md) · [完整使用流程](../docs/workflow.md) · [示例与预期结果](../examples/README.md) · [字段和降级规则](../docs/shot-frames.md) · [可选模型安装](../docs/local-models.md) · [更新记录](../CHANGELOG.md)
+[窗口使用说明](../使用说明.md) · [English](../README.md) · [完整使用流程](../docs/workflow.md) · [示例与预期结果](../examples/README.md) · [字段和降级规则](../docs/shot-frames.md) · [可选模型安装](../docs/local-models.md) · [更新记录](../CHANGELOG.md)
 
 此版本基于 [JuneYaooo/rea-video](https://github.com/JuneYaooo/rea-video) 修改。基础流程在本机运行，无需账号、密钥或模型权重。自动切镜、手动区间、逐镜分析、人工校对、批量处理和打包均可离线使用。提示词和报告使用中文。
 
 ## 第一次使用
 
-下载本分支的源码或解压发布包，进入包含 `pyproject.toml` 的目录。准备 Python **3.10 或更高版本**和带 **ffprobe** 的 [FFmpeg](https://ffmpeg.org/download.html)。首次用 pip 安装时需要获取 Python 依赖，之后可以断网运行。
+窗口版请下载 **main 分支**源码，旧版 v0.1.0 发布包不含窗口。进入包含 `pyproject.toml` 的目录。基础命令行需要 Python **3.10 或更高版本**，Windows 窗口推荐使用带 Tcl/Tk 的 Python 3.12。准备带 **ffprobe** 的 [FFmpeg](https://ffmpeg.org/download.html)。安装后可以断网处理本地文件。
 
 **Windows PowerShell** · 缺少 FFmpeg 时可运行 `winget install Gyan.FFmpeg`，随后重开终端。下面的 PATH 调整仅在当前窗口生效。
 
 ```powershell
 python -m venv .venv
 $env:Path = (Resolve-Path ".venv\Scripts").Path + ";" + $env:Path
-python -m pip install .
+python -m pip install ".[desktop]"
 rea-video --version
 rea-video doctor --base
 ```
@@ -28,6 +28,16 @@ python3 -m venv .venv
 python -m pip install .
 rea-video doctor --base
 ```
+
+### Windows 交互窗口
+
+完成上面的 Windows 安装后，双击 `.venv\Scripts\rea-video-desktop.exe`，也可以为它创建桌面快捷方式。以后打开窗口无需运行命令。只想安装基础命令行时，可将 Windows 安装命令中的 `".[desktop]"` 换成 `.`。
+
+1. 打开后自动检查 Python 依赖、FFmpeg、输出权限、yt-dlp 和本机模型。可在自检时直接粘贴一条分享文字或视频地址，按回车或点「生成提示词」。本地视频可粘贴完整路径，或点「选择文件」。
+2. 生成完自动打开 `提示词.txt`。点「打开输出目录」查看该次任务的 `逐镜头` 成品包和 `分析报告`。默认写入用户目录下的 `rea-video\输出`，每次新建文件夹。可在快捷方式目标末尾追加 `--output "输出目录"` 和 `--model-home "本机模型目录"`，已有的 `REA_LOCAL_AI_HOME` 优先。
+3. 组件齐全时使用 Qwen3-VL、PaddleOCR 和 SAM 2。已配置的模型目录下若有 `Ollama\ollama.exe` 和 `models\ollama`，窗口会在本机服务不可达时尝试启动它。缺 OCR 或 SAM 2 时只用可用的 Qwen3-VL，缺 Qwen3-VL 时使用基础分析。可在「查看详情」核对，修复后点「重新检查」。自动内容需复核。
+
+本地文件无需联网。在线输入通过 yt-dlp 读取你有权使用的单条公开视频，分析结束清理下载副本，保留参考帧。站点支持、登录限制和链接有效期会影响下载，遇到限制可改用本地文件。不读取浏览器登录信息，不上传素材。需要手动区间、人工覆盖或批量处理时使用以下命令行流程。
 
 ### 用两秒示例验证安装
 
